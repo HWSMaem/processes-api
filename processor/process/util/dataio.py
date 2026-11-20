@@ -1,5 +1,6 @@
 import pandas as pd
 import itertools
+import re
 
 from openapi_client import IndicatorOverviewType
 
@@ -19,14 +20,21 @@ def indicator_timeseries_to_dataframe(timeseries: list, indicator_id: str = None
 
     """
     df = pd.DataFrame(timeseries)
-    df = df.melt(id_vars=["ID", "NAME", "fid", "validStartDate"],
-                                     var_name=date_col, value_name=value_col)
+    if df.empty and "ID" not in df:
+        df["ID"] = pd.Series(dtype=object)
+    # Only DATE_YYYY-MM-DD properties are measurements. NAME, fid,
+    # arisenFrom, validity dates and additional metadata are not timesteps.
+    date_columns = [c for c in df.columns if isinstance(c, str) and c.startswith("DATE_")]
+    if any(re.fullmatch(r"DATE_[0-9]{4}-[0-9]{2}-[0-9]{2}", c) is None for c in date_columns):
+        raise ValueError("Invalid indicator DATE_ property")
+    df = df.melt(id_vars=["ID"], value_vars=date_columns,
+                 var_name=date_col, value_name=value_col)
     df = df[["ID", date_col, value_col]]
     if indicator_id:
         df["indicator_id"] = indicator_id
     if spatial_unit_id:
         df["spatial_unit_id"] = spatial_unit_id
-    df["date"] = pd.to_datetime(df["date"], format="DATE_%Y-%m-%d")
+    df[date_col] = pd.to_datetime(df[date_col], format="DATE_%Y-%m-%d")
     return df
 
 

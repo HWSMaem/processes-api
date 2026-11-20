@@ -42,13 +42,9 @@ class TestPykmhelperZScoreFunctions(unittest.TestCase):
 
     def test_zScore_normalization_wholeValueArray_handles_non_numeric(self):
         mixed = [1.0, None, "bad", 3.0]
-        # falls helper eine Konvertierungsfunktion anbietet, nutzen wir deren Länge als Erwartung
-        if hasattr(pykmhelper, "convertPropertyArrayToNumberArray"):
-            expected_len = len(pykmhelper.convertPropertyArrayToNumberArray(mixed))
-        else:
-            expected_len = len(mixed)
         out = pykmhelper.zScore_normalization_wholeValueArray(list(mixed))
-        self.assertEqual(len(out), expected_len)
+        self.assertEqual(len(out), 4)
+        np.testing.assert_allclose(out, [-1.0, np.nan, np.nan, 1.0], equal_nan=True)
         # falls mindestens zwei numerische Werte vorhanden sind, sollten diese standardisiert sein
         numeric_only = [v for v in out if v is not None and isinstance(v, (int, float)) and not math.isnan(v)]
         if len(numeric_only) >= 2:
@@ -73,12 +69,9 @@ class TestPykmhelperZScoreFunctions(unittest.TestCase):
 
     def test_zScore_normalization_wholeValueArray_inverted_handles_non_numeric(self):
         mixed = [1.0, None, "bad", 3.0]
-        if hasattr(pykmhelper, "convertPropertyArrayToNumberArray"):
-            expected_len = len(pykmhelper.convertPropertyArrayToNumberArray(mixed))
-        else:
-            expected_len = len(mixed)
         out_inv = pykmhelper.zScore_normalization_wholeValueArray_inverted(list(mixed))
-        self.assertEqual(len(out_inv), expected_len)
+        self.assertEqual(len(out_inv), 4)
+        np.testing.assert_allclose(out_inv, [2.0, np.nan, np.nan, 0.0], equal_nan=True)
         numeric_only = [v for v in out_inv if v is not None and isinstance(v, (int, float)) and not math.isnan(v)]
         if len(numeric_only) >= 2:
             mean_out = statistics.mean(numeric_only)
@@ -131,6 +124,40 @@ class TestPykmhelperZScoreFunctions(unittest.TestCase):
             except (TypeError, ValueError):
                 # Akzeptabel wenn geomean keine non-numerischen Werte verarbeitet
                 pass
+
+
+class TestNumericConversionContract(unittest.TestCase):
+    def test_filtered_population(self):
+        values = [1, None, "bad", "4", True, False, np.bool_(True), "", float("nan"), "NaN"]
+        self.assertEqual(pykmhelper.convertPropertyArrayToNumberArray(values), [1.0, 4.0])
+        self.assertAlmostEqual(pykmhelper.geomean(values), 2.0)
+
+    def test_positions_and_nan_statistics(self):
+        values = [1, None, "bad", "4", True, False, np.bool_(True), "", float("nan"), "NaN"]
+        converted = pykmhelper.convertPropertyArrayToNumberArray(values, ignore_nan=True)
+        np.testing.assert_allclose(converted, [1, np.nan, np.nan, 4] + [np.nan] * 6, equal_nan=True)
+        self.assertEqual(len(converted), len(values))
+        self.assertEqual(pykmhelper.mean(values, ignore_nan=True), 2.5)
+        self.assertEqual(pykmhelper.min(values, ignore_nan=True), 1.0)
+
+    def test_empty_and_all_invalid(self):
+        self.assertEqual(pykmhelper.convertPropertyArrayToNumberArray([]), [])
+        self.assertEqual(pykmhelper.convertPropertyArrayToNumberArray([], True), [])
+        self.assertEqual(pykmhelper.convertPropertyArrayToNumberArray([None, "bad", True]), [])
+        self.assertTrue(all(math.isnan(v) for v in pykmhelper.convertPropertyArrayToNumberArray([None, "bad", True], True)))
+
+    def test_numeric_zero_and_negative_are_retained(self):
+        self.assertEqual(pykmhelper.convertPropertyArrayToNumberArray([0, "0", -2, "2.5"]), [0, 0, -2, 2.5])
+
+    def test_covariance_never_realigns_invalid_pairs(self):
+        self.assertAlmostEqual(pykmhelper.covariance([1, 2, 3], [2, 4, 6]), 2.0)
+        for left, right in [([1, None, 3], [2, 4, None]), ([1, True, 3], [2, 4, 6])]:
+            with self.subTest(left=left, right=right), self.assertRaises(RuntimeError):
+                pykmhelper.covariance(left, right)
+
+    def test_regression_never_realigns_invalid_pairs(self):
+        self.assertAlmostEqual(pykmhelper.computeLinearRegressionSlope([2, 4, 6], [1, 2, 3]), 2.0)
+        self.assertIsNone(pykmhelper.computeLinearRegressionSlope([1, None, 3], [1, 2, None]))
 
 
 if __name__ == "__main__":

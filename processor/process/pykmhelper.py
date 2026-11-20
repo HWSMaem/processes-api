@@ -28,6 +28,10 @@ from pyproj import CRS
 from scipy import stats
 
 from .base import KommonitorJobSummary, DataManagementException
+try:
+    from ..access import refine_contributions
+except ImportError:
+    from access import refine_contributions
 
 # Define custom CONSTANTS used within the script
 
@@ -895,7 +899,7 @@ def applyComputationMethod(valueArray, computationMethod):
     else:
         throwError("Indicator was not computed from computation ressources because no valid computation method was chosen. Indicator value is set to None.")
 
-def filter_feature_lifespan(feature_collection, targetDate: str):
+def filter_feature_lifespan(feature_collection, targetDate: str, allow_empty=False):
     """Applys a filter on a feature collection. Therefore it gets checked, whether a specified "targetDate" is included in the lifespan of each feature of the collection.
 
     Args:
@@ -924,12 +928,12 @@ def filter_feature_lifespan(feature_collection, targetDate: str):
         if startDate <= targetDate <= endDate:
             result_collection["features"].append(feature)
 
-    if len(result_collection["features"]) == 0 and len(feature_collection["features"]) > 0:
+    if not allow_empty and len(result_collection["features"]) == 0 and len(feature_collection["features"]) > 0:
         throwError(f"None of the features has a lifespan which contains the requested date: {targetDate}")
 
     return result_collection
     
-def filter_feature_lifespan_start_end(feature_collection, start: str, end: str):
+def filter_feature_lifespan_start_end(feature_collection, start: str, end: str, allow_empty=False):
     """Applys a filter on a feature collection. Therefore it gets checked, whether a specified "targetDate" is included in the lifespan of each feature of the collection.
 
     Args:
@@ -959,7 +963,7 @@ def filter_feature_lifespan_start_end(feature_collection, start: str, end: str):
         if startDate <= start <= endDate or startDate <= end <= endDate:
             result_collection["features"].append(feature)
 
-    if len(result_collection["features"]) == 0 and len(feature_collection["features"]) > 0:
+    if not allow_empty and len(result_collection["features"]) == 0 and len(feature_collection["features"]) > 0:
         throwError(f"None of the features has a lifespan which contains the requested timespan: {start} - {end}")
 
     return result_collection
@@ -2451,32 +2455,27 @@ API_HELPER_METHODS_STATISTICAL_OPERATIONS
 
 
 def convertPropertyArrayToNumberArray(propertyArray, ignore_nan = False):
-    """Takes a property array of arbitrary input objects and returns a valueArray of numeric values which have been converted to a number by. 
-    Any property value of the input array, whose conversion results in NaN using the check 'math.isnan(value)' or is boolean will be completely removed from the array
-    Thus the resulting array may have fewer entries than the original array.
+    """Convert numeric properties, excluding booleans and nonnumeric values.
+
+    By default invalid/NoData entries are removed for population statistics.
+    With ignore_nan=True every input position is retained; invalid/NoData
+    entries become NaN for positional normalization and nan-aware statistics.
 
     Args:
-        propertyArray (Array<any>): an array of arbitrary values (i.e. String, Float, Bool, ...)
+        propertyArray (Array<any>): an array of arbitrary property values
+        ignore_nan (bool): retain invalid entries as NaN instead of removing them
 
     Returns:
-        Array<Float>: returns the array of all values that were successfully converted to a number. responseArray.length may be smaller than inputArray.length, if inputArray contains boolean items or items whose Number-conversion result in NaN
+        Array<Float>: converted values, with positions preserved when ignore_nan=True
     """
     numericArray = []
-    
-    if ignore_nan == False:
-
-        for value in propertyArray:
-            try:
-                numericArray.append(float(value))
-            except:
-                throwError(str(value) + " is not convertible to float!")
-                
-    elif ignore_nan == True:
-        for value in propertyArray:
-            if isNoDataValue(value):
-                numericArray.append(numpy.nan)
-            else:
-                numericArray.append(float(value))
+    for value in propertyArray:
+        try:
+            number = numpy.nan if isinstance(value, (bool, numpy.bool_)) else float(value)
+        except (TypeError, ValueError, OverflowError):
+            number = numpy.nan
+        if ignore_nan or not math.isnan(number):
+            numericArray.append(number)
             
     return numericArray
 
@@ -2532,6 +2531,9 @@ def covariance(populationArray_A, populationArray_B):
     try:
         valueArray_A = convertPropertyArrayToNumberArray(populationArray_A)
         valueArray_B = convertPropertyArrayToNumberArray(populationArray_B)
+        # Independently compacting paired arrays could join unrelated positions.
+        if len(valueArray_A) != len(populationArray_A) or len(valueArray_B) != len(populationArray_B):
+            throwError("Cannot compute covariance with nonnumeric or NoData pairs!")
         return numpy.cov(valueArray_A, valueArray_B)[0, 1]
     except ValueError:
         throwError("The submitted Arrays are not the same length, cannot compute a covariance!")
@@ -3475,10 +3477,11 @@ def computeLinearRegressionSlope(indicatorValueArray, daysArray):
         log("Error during Pearson Correlation. Lengths of input arrays are not equal.")
         return None
     
+    original_length = len(indicatorValueArray)
     indicatorValueArray = convertPropertyArrayToNumberArray(indicatorValueArray)
     daysArray = convertPropertyArrayToNumberArray(daysArray)
 
-    if not len(indicatorValueArray) == len(daysArray):
+    if len(indicatorValueArray) != original_length or len(daysArray) != original_length:
         log("Error during Pearson Correlation. Input array(s) contain non numeric values.")
         return None
     
@@ -3653,6 +3656,7 @@ class IndicatorExport:
     spatial_unit_gdfs: dict = field(default_factory=dict)
     indicator_name: str = field(default_factory=str)
     spatial_unit_names: dict = field(default_factory=dict)
+    observations: dict = field(default_factory=dict, repr=False)
 
     def add_geodataframes(self, indicators_controller: IndicatorsApi | IndicatorsPublicApi):
         metadata = get_indicator_metadata(indicators_controller, self.indicator_id)
@@ -3663,7 +3667,12 @@ class IndicatorExport:
             raw_series = get_indicator_data(indicators_controller, self.indicator_id, spatial_unit)
             data = json.loads(raw_series.data)
 
-            gdf = gpd.GeoDataFrame.from_features(data["features"], crs="EPSG:4326")
+            gdf = export_geodataframe(data['features'],
+                                      ['ID', 'NAME', 'fid', 'validStartDate', 'validEndDate'] +
+                                      ['DATE_' + date for date in metadata.applicable_dates])
+            client = indicators_controller.api_client
+            if getattr(client, 'reads', None):
+                self.observations[spatial_unit] = client.reads[-1]
 
             self.spatial_unit_gdfs[spatial_unit] = gdf
             for su in applicableSUs:
@@ -3678,6 +3687,8 @@ class IndicatorExport:
                 self.target_time.translate_dates_indicator(date_columns)
                 drop_columns = [x for x in date_columns if x not in self.target_time.dates_prefix]
                 gdf.drop(columns=drop_columns, inplace=True)
+                if spatial_unit in self.observations:
+                    refine_contributions(self.observations[spatial_unit], gdf)
 
             except Exception as e:
                 throwError(f"An error occurred during Target-time filtering for indicator. {self.indicator_id} and spatial unit {spatial_unit}: {e}")
@@ -3698,23 +3709,21 @@ class IndicatorExport:
         for spatial_unit, gdf in self.spatial_unit_gdfs.items():
             gdf.to_crs(crs=crs, inplace=True)
 
-            if "FID" in gdf.columns:
-                gdf.rename(columns={"FID": "km_fid"}, inplace=True)
+            gdf = export_safe_columns(gdf)
 
-            filename = self.spatial_unit_names[spatial_unit]
+            filename = export_filename(self.spatial_unit_names[spatial_unit])
             filepath = os.path.join(path, rf"{filename}.gpkg")
-            gdf.to_file(filepath, driver="GPKG", layer=self.indicator_name)
+            gdf.to_file(filepath, driver="GPKG", layer=export_filename(self.indicator_name), index=False)
 
     def export_gpkg_multiple_export(self, path, crs):
         for spatial_unit, gdf in self.spatial_unit_gdfs.items():
             gdf.to_crs(crs=crs, inplace=True)
 
-            if "FID" in gdf.columns:
-                gdf.rename(columns={"FID": "km_fid"}, inplace=True)
+            gdf = export_safe_columns(gdf)
 
-            filename = self.indicator_name
+            filename = export_filename(self.indicator_name)
             filepath = os.path.join(path, rf"{filename}.gpkg")
-            gdf.to_file(filepath, driver="GPKG", layer=self.spatial_unit_names[spatial_unit])
+            gdf.to_file(filepath, driver="GPKG", layer=export_filename(self.spatial_unit_names[spatial_unit]), index=False)
                 
     
 @dataclass
@@ -3724,13 +3733,17 @@ class GeoresourceExport:
     download_formats: List[str]
     gdf: Optional[gpd.GeoDataFrame] = None
     georessource_name: str = field(default_factory=str)
+    observation: dict = field(default=None, repr=False)
 
     def add_geodataframe(self, georessource_controller: GeoresourcesApi | GeoresourcesPublicApi):
         georessource = get_georesource_features(georessource_controller, self.georessource_id)
+        client = georessource_controller.api_client
+        if getattr(client, 'reads', None):
+            self.observation = client.reads[-1]
         metadata = get_georesource_metadata(georessource_controller, self.georessource_id)
         data = json.loads(georessource.data)
 
-        self.gdf = gpd.GeoDataFrame.from_features(data["features"], crs="EPSG:4326")
+        self.gdf = export_geodataframe(data['features'], ['ID', 'NAME', 'fid', 'validStartDate', 'validEndDate'])
         self.georessource_name = metadata.dataset_name
 
     def filter_target_times(self):
@@ -3739,18 +3752,41 @@ class GeoresourceExport:
         elif self.target_time.mode == "SINGLE":
             feature_collection = json.loads(self.gdf.to_json())
             for date in self.target_time.include_dates:
-                feature_collection = filter_feature_lifespan(feature_collection, date)
-            self.gdf = gpd.GeoDataFrame.from_features(feature_collection["features"], crs="EPSG:4326")
+                feature_collection = filter_feature_lifespan(feature_collection, date, allow_empty=True)
+            self.gdf = export_geodataframe(feature_collection['features'], list(self.gdf.columns))
         elif self.target_time.mode == "START_END":
             feature_collection = json.loads(self.gdf.to_json())
-            feature_collection = filter_feature_lifespan_start_end(feature_collection, self.target_time.start_date, self.target_time.end_date)
-            self.gdf = gpd.GeoDataFrame.from_features(feature_collection["features"], crs="EPSG:4326")
+            feature_collection = filter_feature_lifespan_start_end(feature_collection, self.target_time.start_date, self.target_time.end_date, allow_empty=True)
+            self.gdf = export_geodataframe(feature_collection['features'], list(self.gdf.columns))
+        if self.observation is not None:
+            refine_contributions(self.observation, self.gdf)
         
     def export_files_single_export(self, path, crs):
         self.gdf.to_crs(crs=crs, inplace=True)
         for format in self.download_formats:
             export_gdf_to_fileformat(format=format, path=path, filename=self.georessource_name, gdf=self.gdf)
 
+
+
+def export_geodataframe(features, columns):
+    if features:
+        return gpd.GeoDataFrame.from_features(features, crs='EPSG:4326')
+    fields = {name: pd.Series(dtype='float64' if name.startswith('DATE_') else 'str')
+              for name in columns if name != 'geometry'}
+    return gpd.GeoDataFrame(fields, geometry=gpd.GeoSeries([], crs='EPSG:4326'), crs='EPSG:4326')
+
+
+def export_filename(name):
+    from werkzeug.utils import secure_filename
+    safe = secure_filename(str(name))
+    if not safe:
+        raise ValueError('Missing export name')
+    return safe
+
+
+def export_safe_columns(gdf):
+    # GeoPackage reserves fid case-insensitively for its integer primary key.
+    return gdf.rename(columns={col: 'km_' + col for col in gdf.columns if col.lower() == 'fid'})
 
 
 def export_gdf_to_fileformat(format: str, path: str, filename: str, gdf: gpd.GeoDataFrame):
@@ -3762,19 +3798,45 @@ def export_gdf_to_fileformat(format: str, path: str, filename: str, gdf: gpd.Geo
         filename (str): the name for the file 
         gdf (gpd.GeoDataFrame): the geodataframe to export
     """
-    if "FID" in gdf.columns:
-        gdf.rename(columns={"FID": "km_fid"}, inplace=True)
+    gdf = export_safe_columns(gdf)
+    filename = export_filename(filename)
 
     if format == "GEOPACKAGE":
         gdf.to_file(os.path.join(path, rf"{filename}.gpkg"), driver="GPKG", index=False)
     elif format == "SHAPE":
-        gdf.to_file(os.path.join(path, filename), driver="ESRI Shapefile", index=False)
+        # DBF permits ten-character field names. Bind the actual time columns
+        # explicitly instead of relying on lossy, colliding GDAL truncation.
+        mapping = {}
+        for column in gdf.columns:
+            if column == 'geometry':
+                continue
+            short = ('D' + column[5:].replace('-', '')) if column.startswith('DATE_') else column[:10]
+            if short.lower() in {name.lower() for name in mapping.values()}:
+                import hashlib
+                short = column[:5] + hashlib.sha256(column.encode()).hexdigest()[:5]
+            mapping[column] = short
+        directory = os.path.join(path, filename)
+        gdf.rename(columns=mapping).to_file(directory, driver="ESRI Shapefile", index=False)
+        with open(os.path.join(directory, filename + '.fields.json'), 'w', encoding='utf-8') as stream:
+            json.dump(mapping, stream, sort_keys=True)
     elif format == "GEOJSON":
-        gdf.to_file(os.path.join(path, rf"{filename}.geojson"), driver="GeoJSON", index=False)
+        if gdf.empty:
+            document = json.loads(gdf.to_json())
+            # Empty RFC 7946 collections have no feature from which to infer
+            # property names. Preserve their schema as an allowed foreign member.
+            document['schema'] = {'type': 'object', 'properties': {
+                column: {'type': 'number' if pd.api.types.is_numeric_dtype(gdf[column]) else 'string'}
+                for column in gdf.columns if column != 'geometry'}}
+            with open(os.path.join(path, filename + '.geojson'), 'w', encoding='utf-8') as stream:
+                json.dump(document, stream)
+        else:
+            gdf.to_file(os.path.join(path, rf"{filename}.geojson"), driver="GeoJSON", index=False)
     elif format == "EXCEL":
         gdf.to_excel(os.path.join(path, rf"{filename}.xlsx"), index=False)
     elif format == "CSV":
         gdf.to_csv(os.path.join(path, rf"{filename}.csv"), index=False)
+    else:
+        raise ValueError('Unsupported export format')
 
 def merge_multiple_dataframes(indicators: list):
     gdfs = {}
@@ -3804,7 +3866,7 @@ def merge_multiple_dataframes(indicators: list):
     for next_gdf in processed_gdfs[1:]:
         final_gdf = pd.merge(final_gdf, next_gdf, on=["ID", "Datum"], how="outer")
 
-    return filename, final_gdf
+    return export_filename(filename), final_gdf
 
 def create_target_time(t_time: dict) -> TargetTime:
     valid_modes = ["SINGLE", "START_END", "ALL"]

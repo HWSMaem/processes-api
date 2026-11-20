@@ -25,7 +25,7 @@ from pygeoapi_prefect.schemas import (
     RequestedProcessExecutionMode,
 )
 from pygeoapi_prefect.process.base import ScheduleNotFoundError
-from flask import send_from_directory, Response, Request, g
+from flask import send_from_directory, send_file, Response, Request, g
 
 # class ScheduleNotFoundError(Exception):
 #     pass
@@ -117,7 +117,6 @@ def schedule_process(api: API, request: APIRequest,
     logger.debug(data_dict)
 
     requested_outputs = data.get('outputs')
-    logger.debug(f'outputs: {requested_outputs}')
 
     requested_response = data.get('response', 'raw')
 
@@ -336,7 +335,6 @@ def delete_schedule(api: API, request: APIRequest, schedule_id) -> Tuple[dict, i
                 HTTPStatus.INTERNAL_SERVER_ERROR, response_headers,
                 request.format, 'InternalError', schedule_id
             )
-    logger.info(response)
     # TODO: this response does not have any headers
     return {}, http_status, to_json(response, api.pretty_print)
 
@@ -380,7 +378,6 @@ def execute_schedule(api: API, request: APIRequest, schedule_id) -> Tuple[dict, 
                 HTTPStatus.INTERNAL_SERVER_ERROR, response_headers,
                 request.format, 'InternalError', schedule_id
             )
-    logger.info(response)
     # TODO: this response does not have any headers
     return {}, http_status, to_json(response, api.pretty_print)
 
@@ -418,33 +415,11 @@ def download_file(api: API, request: APIRequest, job_id, resultdir):
             'InvalidParameterValue', msg)
 
     try:
-        mimetype, job_output = api.manager.get_job_result(job_id)
-        output = json.loads(job_output.decode('utf-8'))
-        file_name = output["file"]["title"]
-        # If output has a userId we have to check if requesting user is allowed to fetch export results
-        if "userId" in output:
-            result_user_id =  output["userId"]
-            try:
-                current_user_id = g.get("user_id")
-                if result_user_id != current_user_id:
-                    return api.get_exception(
-                        HTTPStatus.FORBIDDEN, headers,
-                        request.format, 'JobResultNotFoundError', job_id
-                    )
-            except AttributeError as err:
-                logger.warning(err)
-    except JobResultNotFoundError:
+        file, mime = api.manager.get_authorized_file(job_id, 'export_data.zip')
+    except (JobResultNotFoundError, JobNotFoundError):
         return api.get_exception(
-            HTTPStatus.INTERNAL_SERVER_ERROR, headers,
+            HTTPStatus.NOT_FOUND, headers,
             request.format, 'JobResultNotFound', job_id
         )
-    filedir = os.path.join(resultdir, os.path.dirname(file_name))
-    file = os.path.basename(file_name)
-    logger.info(f"Export file {file} from {filedir}")
-    return send_from_directory(
-        directory=filedir,
-        path=file,
-        as_attachment=True,
-        mimetype='application/octet-stream'
-    )
+    return send_file(file, as_attachment=True, mimetype=mime)
 

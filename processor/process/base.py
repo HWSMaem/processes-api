@@ -22,6 +22,10 @@ from pygeoapi_prefect.process.base import BasePrefectProcessor
 from pygeoapi_prefect.schemas import ProcessInput, ProcessIOSchema, ProcessIOType, ProcessIOFormat, ProcessOutput, \
     ExecutionQualifiedInputValue, ExecutionInputValueNoObject, ExecutionInputValueNoObjectArray
 from pygeoapi_prefect.utils import get_storage
+try:
+    from ..access import validate_binding, make_client, job_directory, write_manifest, PREFIX, ProcessingAccessPolicy
+except ImportError:
+    from access import validate_binding, make_client, job_directory, write_manifest, PREFIX, ProcessingAccessPolicy
 
 
 @dataclass
@@ -43,35 +47,10 @@ PROCESSES_API_URL = os.getenv('PROCESSES_API_URL', "http://127.0.0.1:8099/api")
 
 @task(persist_result=False)
 def data_management_client(logger: Logger, execute_request: schemas.ExecuteRequest, private: bool = False) -> ApiClient:
-    if private:
-
-        payload = {
-            "client_id": KC_CLIENT_ID,
-            "client_secret": KC_CLIENT_SECRET,
-            "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
-            "audience": KC_TARGET_CLIENT_ID,
-            "Content-Type": "application/x-www-form-urlencoded",
-            "requested_subject": execute_request.properties.get("user_id", "")
-        }
-
-        logger.info(f"Requesting token for user with ID: {execute_request.properties.get('user_id', '')}")
-
-        http = f"{KC_URL}/realms/{KC_REALM_NAME}/protocol/openid-connect/token"
-        a = requests.post(http, data=payload)
-        a = a.json()
-        token = a['access_token']
-
-        configuration = openapi_client.Configuration(
-            host=KOMMONITOR_DATA_MANAGEMENT_URL,
-            access_token=token
-        )
-        return openapi_client.ApiClient(configuration)
-    else:
-        logger.debug(f"Using Public API without token")
-        configuration = openapi_client.Configuration(
-            host=KOMMONITOR_DATA_MANAGEMENT_URL
-        )
-        return openapi_client.ApiClient(configuration)
+    binding = validate_binding(execute_request, verify_code=True)
+    if private != (binding['mode'] == 'private'):
+        raise PermissionError('Execution context does not match DM mode')
+    return make_client(binding)
 
 
 @task
@@ -130,20 +109,18 @@ def format_inputs(execution_request: schemas.ExecuteRequest):
 
 @task(persist_result=False)
 def setup_logging(job_id: str) -> tuple[Logger, logging.Handler]:
-    job_dir = os.path.join(PROCESS_RESULTS_DIR, job_id)
-    if not os.path.isdir(job_dir):
-        os.mkdir(job_dir)
+    job_dir = job_directory(job_id.removeprefix(PREFIX))
+    job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     log_path = os.path.join(job_dir, "log.txt")
 
     filelogger = logging.FileHandler(log_path)
     filelogger.setLevel(logging.DEBUG)
-    logger = get_run_logger()
-    logger.logger.addHandler(filelogger)
-
-    if __name__ != '__main__':
-        gunicorn_logger = logging.getLogger('gunicorn.error')
-        logger.handlers = gunicorn_logger.handlers
-        logger.setLevel(gunicorn_logger.level)
+    # Dedicated payload-free logger; never attach a job handler to the shared
+    # Prefect logger (concurrent runs could otherwise copy each other's output).
+    logger = logging.getLogger('kommonitor.job.' + job_id)
+    logger.propagate = False
+    logger.setLevel(logging.INFO)
+    logger.addHandler(filelogger)
 
     logger.debug("Setup logging ...")
     return logger, filelogger
@@ -161,9 +138,8 @@ def close_logging(logger: Logger, handler: logging.Handler):
 def store_output_as_file(job_id: str, output: dict, logger: Logger) -> dict:
     storage_type = "LocalFileSystem"
 
-    job_dir = os.path.join(PROCESS_RESULTS_DIR, job_id)
-    if not os.path.isdir(job_dir):
-        os.mkdir(job_dir)
+    job_dir = str(job_directory(job_id.removeprefix(PREFIX)))
+    os.makedirs(job_dir, mode=0o700, exist_ok=True)
 
     output_dir = get_storage(storage_type, basepath=job_dir)
     filename = f"result-{job_id}.json"
@@ -180,7 +156,7 @@ def store_output_as_file(job_id: str, output: dict, logger: Logger) -> dict:
         'results': [
             {
                 'provider': 'file_storage_provider',
-                'mime_type': 'text/plain',
+                'mime_type': 'application/json',
                 'location': f'{output_dir.basepath}/{filename}',
                 'filename': filename
             }
@@ -192,7 +168,7 @@ def generate_flow_run_name():
     parameters = flow_run.parameters
     flow_run_id = parameters["job_id"]
     if not flow_run_id:
-        flow_run_id = str(uuid.uuid4())
+        flow_run_id = str(runtime.flow_run.id)
     return f'pygeoapi_job_{flow_run_id}'
 
 
@@ -407,8 +383,8 @@ def fetch_indicator_timeseries(controller: openapi_client.api.IndicatorsApi, ind
         su_metadata = controller.get_indicator_by_spatial_unit_id_and_id_without_geometry(indicator_id, spatial_unit_id)
         return su_metadata
     except ApiException as e:
-        logger.error(f"Exception when fetching Indicator timeseries data from DataManagementAPI: {e}")
-        job_summary.add_data_management_api_error("indicator", indicator_id, e.status, e.data)
+        logger.error('Indicator source request failed')
+        job_summary.add_data_management_api_error("indicator", indicator_id, e.status, 'Source request failed')
         return None
 
 
@@ -418,8 +394,8 @@ def fetch_spatial_unit_metadata(controller: openapi_client.api.SpatialUnitsApi, 
         su_metadata = controller.get_spatial_units_by_id(spatial_unit_id)
         return su_metadata
     except ApiException as e:
-        logger.error(f"Exception when fetching Spatial Unit metadata from DataManagementAPI: {e}")
-        job_summary.add_data_management_api_error("spatial unit", spatial_unit_id, e.status, e.data)
+        logger.error('Spatial unit source request failed')
+        job_summary.add_data_management_api_error("spatial unit", spatial_unit_id, e.status, 'Source request failed')
         return None
 
 
@@ -562,50 +538,61 @@ class KommonitorProcess(BasePrefectProcessor):
     ) -> dict:
         ## Setup
         flow_id = runtime.flow_run.name
+        binding = validate_binding(execution_request, verify_code=True)
+        effective_job_id = job_id or str(runtime.flow_run.id)
+        if flow_id != PREFIX + effective_job_id:
+            raise PermissionError('Flow and job identity differ')
         logger, handler = setup_logging(flow_id)
-        logger.info(f"Flow run name: {flow_id}")
+        try:
+            manifest = job_directory(effective_job_id) / '.access.json'
+            if manifest.is_symlink():
+                raise PermissionError('Invalid result manifest')
+            manifest.unlink(missing_ok=True)
+            logger.info('Process execution started')
 
-        inputs = format_inputs(execution_request)
-        config = KommonitorProcessConfig(flow_id, inputs, f"{flow_id}/output-result.txt", PROCESSES_API_URL)
-        dmc = data_management_client(logger, execution_request, True)
+            inputs = format_inputs(execution_request)
+            config = KommonitorProcessConfig(flow_id, inputs, f"{flow_id}/output-result.txt", PROCESSES_API_URL)
+            dmc = data_management_client(logger, execution_request, binding['mode'] == 'private')
 
-        ## Run process
-        status, result, job_summary = run(config = config, logger = logger, data_management_client = dmc)
-        logger.debug(f"Job status: {status}")
-        if status == JobStatus.failed:
-            output = {
-                "jobSummary": job_summary.summary,
-                "resultData": [],
-            }
-            result = store_output_as_file(flow_id, output, logger)
-            close_logging(logger, handler)
-            return result
-        else:
-            output = {
-                "jobSummary": None,
-                "resultData": []
-            }
-            indicator_id = inputs["target_indicator_id"]
-            for res in result.values:
-                indicators_controller = openapi_client.api.IndicatorsApi(dmc)
-                logger.debug(res)
-                try:
-                    resp = indicators_controller.update_indicator_as_body_with_http_info(
-                        indicator_id=indicator_id,
-                        indicator_data=res #["values"]
-                    )
-                    if resp.status_code == 200:
-                        output["resultData"].append(res["indicatorValues"])
-                    else:
+            ## Run process
+            status, result, job_summary = run(config = config, logger = logger, data_management_client = dmc)
+            logger.debug(f"Job status: {status}")
+            if status == JobStatus.failed:
+                output = {
+                    "jobSummary": job_summary.summary,
+                    "resultData": [],
+                }
+                result = store_output_as_file(flow_id, output, logger)
+                write_manifest(effective_job_id, binding, dmc, {f'result-{flow_id}.json': 'application/json'})
+                return result
+            else:
+                output = {
+                    "jobSummary": None,
+                    "resultData": []
+                }
+                indicator_id = inputs["target_indicator_id"]
+                for res in result.values:
+                    ProcessingAccessPolicy().revalidate({'reads': dmc.reads}, binding)
+                    indicators_controller = openapi_client.api.IndicatorsApi(dmc)
+                    try:
+                        resp = indicators_controller.update_indicator_as_body_with_http_info(
+                            indicator_id=indicator_id,
+                            indicator_data=res #["values"]
+                        )
+                        if resp.status_code == 200:
+                            output["resultData"].append(res["indicatorValues"])
+                        else:
+                            job_summary.mark_failed_job(res["applicableSpatialUnit"])
+                    except Exception as e: #except ApiException as e: (DataManagementAPI throws Validation error and no ApiException)
+                        logger.error('Indicator update failed (%s)', type(e).__name__)
+                        job_summary.add_data_management_api_error("indicator", indicator_id, 404, "something is wrong with your submitted http body", res["applicableSpatialUnit"])
                         job_summary.mark_failed_job(res["applicableSpatialUnit"])
-                except Exception as e: #except ApiException as e: (DataManagementAPI throws Validation error and no ApiException)
-                    logger.error("Exception when trying to update indicator as body with http info.", exc_info=e)
-                    job_summary.add_data_management_api_error("indicator", indicator_id, 404, "something is wrong with your submitted http body", res["applicableSpatialUnit"])
-                    job_summary.mark_failed_job(res["applicableSpatialUnit"])
-            output["jobSummary"] = job_summary.summary
-            result = store_output_as_file(flow_id, output, logger)
+                output["jobSummary"] = job_summary.summary
+                result = store_output_as_file(flow_id, output, logger)
+                write_manifest(effective_job_id, binding, dmc, {f'result-{flow_id}.json': 'application/json'})
+                return result
+        finally:
             close_logging(logger, handler)
-            return result
 
     @staticmethod
     @task(cache_policy=NO_CACHE)

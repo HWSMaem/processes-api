@@ -12,6 +12,10 @@ from pygeoapi_prefect.process.base import BasePrefectProcessor
 
 from .base import KommonitorProcessConfig, setup_logging, format_inputs, data_management_client, store_output_as_file, \
     close_logging, PROCESSES_API_URL
+try:
+    from ..access import validate_binding, write_manifest, PREFIX, ProcessingAccessPolicy, job_directory
+except ImportError:
+    from access import validate_binding, write_manifest, PREFIX, ProcessingAccessPolicy, job_directory
 
 PROCESS_RESULTS_DIR = os.getenv('PROCESS_RESULTS_DIR', "/tmp")
 
@@ -52,47 +56,52 @@ class ExportProcess(BasePrefectProcessor):
             execution_request: schemas.ExecuteRequest
     ) -> dict:
         ## Setup
-        logger = None
-        handler = None
-        flow_id = ""
+        binding = validate_binding(execution_request, verify_code=True)
+        effective_job_id = job_id or str(runtime.flow_run.id)
+        flow_id = runtime.flow_run.name
+        if flow_id != PREFIX + effective_job_id:
+            raise PermissionError('Flow and job identity differ')
+        logger, handler = setup_logging(flow_id)
         try:
-            flow_id = runtime.flow_run.name
-            logger, handler = setup_logging(flow_id)
-            logger.info(f"Flow run name: {flow_id}")
-
+            manifest = job_directory(effective_job_id) / '.access.json'
+            if manifest.is_symlink():
+                raise PermissionError('Invalid result manifest')
+            manifest.unlink(missing_ok=True)
+            archive = job_directory(effective_job_id) / 'export_data.zip'
+            if archive.is_symlink():
+                raise PermissionError('Invalid result archive')
+            archive.unlink(missing_ok=True)
+            logger.info('Export execution started')
             inputs = format_inputs(execution_request)
             config = KommonitorProcessConfig(flow_id, inputs, f"{flow_id}/output-result.txt", PROCESSES_API_URL)
 
-            export_dir = os.path.join(PROCESS_RESULTS_DIR, flow_id, "export_data")
+            export_dir = str(job_directory(effective_job_id) / 'export_data')
+            if os.path.islink(export_dir):
+                raise PermissionError('Invalid export directory')
+            if os.path.isdir(export_dir):
+                shutil.rmtree(export_dir)
             if not os.path.isdir(export_dir):
                 os.mkdir(export_dir)
 
-            if "user_id" in execution_request.properties and execution_request.properties["user_id"]:
-                dmc = data_management_client(logger, execution_request, True)
-                run(config=config, logger=logger, data_management_client=dmc, export_dir=export_dir)
-                output = create_response(config.server_url, job_id, flow_id)
-                output["userId"] = execution_request.properties["user_id"]
-            else:
-                dmc = data_management_client(logger, execution_request, False)
-                run(config=config, logger=logger, data_management_client=dmc, export_dir=export_dir)
-                output = create_response(config.server_url, job_id, flow_id)
-            logger.debug(output)
+            dmc = data_management_client(logger, execution_request, binding['mode'] == 'private')
+            execution = run(config=config, logger=logger, data_management_client=dmc, export_dir=export_dir)
+            if isinstance(execution, dict) and execution.get('status') == 'failed':
+                raise RuntimeError('Export execution failed')
+            output = create_response(config.server_url, effective_job_id, flow_id)
+            if binding['mode'] == 'private':
+                output['userId'] = binding['owner']
+            ProcessingAccessPolicy().revalidate({'reads': dmc.reads}, binding)
             shutil.make_archive(export_dir, "zip", export_dir)
             shutil.rmtree(export_dir)
             result = store_output_as_file(flow_id, output, logger)
+            write_manifest(effective_job_id, binding, dmc, {
+                'export_data.zip': 'application/zip', f'result-{flow_id}.json': 'application/json'})
+            return result
+        except Exception as error:
+            logger.error('Export execution failed (%s)', type(error).__name__)
+            raise RuntimeError('Export execution failed') from None
+        finally:
             close_logging(logger, handler)
-            return result
-        except Exception as e:
-            if logger and handler:
-                logger.error(f"An Error occurred during export: {e}")
-                output = create_error_response(e)
-                result = store_output_as_file(flow_id, output, logger)
-                close_logging(logger, handler)
-            else:
-                logging.error(f"An Error occurred during export: {e}")
-                output = create_error_response(e)
-                result = store_output_as_file(flow_id, output, logger)
-            return result
 
     @staticmethod
     @task(cache_policy=NO_CACHE)

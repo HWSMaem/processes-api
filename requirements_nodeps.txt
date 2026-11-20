@@ -1,2 +1,5 @@
-pygeoapi-prefect @ git+https://github.com/kommonitor/pygeoapi-prefect.git@feature/kommonitor
-pygeoapi @ git+https://github.com/52North/pygeoapi.git@pydantic_v2
+# Local, explicitly supplied build contexts. No network source resolution.
+# pygeoapi-prefect base 2f296f14ca71e4ba9e58f457b92f294a5f3a790d with the corresponding job-access changes.
+# pygeoapi base 2e04dc29b83447f87baa80a943fe79a8b20c184b, unchanged.
+pygeoapi-prefect @ file:///app/vendor/prefect
+pygeoapi @ file:///app/vendor/pygeoapi

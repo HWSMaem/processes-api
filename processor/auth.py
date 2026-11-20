@@ -37,7 +37,7 @@ def check_process_authentication_required(process_id):
 
 
 def check_endpoint_authentication_required(endpoint, view_args):
-    if endpoint == API_DOWNLOAD_FILE:
+    if endpoint in (API_DOWNLOAD_FILE, API_GET_JOB_RESULT, API_GET_JOB_RESULT_RESOURCE, API_GET_JOBS):
         return False
     elif endpoint == API_EXECUTE_PROCESS:
         process_id = view_args.get('process_id')
@@ -48,19 +48,23 @@ def check_endpoint_authentication_required(endpoint, view_args):
 
 class KomMonitorIntrospectTokenValidator(IntrospectTokenValidator):
     def introspect_token(self, token_string):
+        g.verified_identity = False
+        g.identity_expires = None
+        g.user_id = None
+        g.bearer = None
         url = f"{KC_URL}/realms/{KC_REALM_NAME}/protocol/openid-connect/token/introspect"
         data = {'token': token_string[7:], 'token_type_hint': 'access_token'}\
             if token_string.startswith('Bearer')\
             else {'token': token_string, 'token_type_hint': 'access_token'}
         auth = (KC_CLIENT_ID, KC_CLIENT_SECRET)
-        resp = requests.post(url, data=data, auth=auth)
+        resp = requests.post(url, data=data, auth=auth, timeout=20)
         resp.raise_for_status()
         token = resp.json()
         # Store username and roles in context
-        if token["active"]:
-            g.user = token["username"]
-            g.user_id = token["sub"]
-            g.roles = token["realm_access"]["roles"]
+        if token.get('active') is True:
+            g.user = token.get('username', token.get('preferred_username'))
+            g.user_id = token.get('sub')
+            g.roles = token.get('realm_access', {}).get('roles', [])
             g.token = resp.content
         else:
             g.user = None
@@ -79,9 +83,18 @@ class KomMonitorIntrospectTokenValidator(IntrospectTokenValidator):
                 raise InvalidTokenError()
             return
 
-        if not token or not token["active"] or token["exp"] < time.time():
+        if not token or token.get("active") is not True or not isinstance(token.get('exp'), (int, float)) or token['exp'] <= time.time() or not token.get('sub'):
             raise InvalidTokenError()
 
-        if not any(role.endswith(ALLOWED_ROLES) for role in token["realm_access"]["roles"]):
-            print("access denied - missing required roles!")
+        if not any(role.endswith(ALLOWED_ROLES) for role in token.get("realm_access", {}).get("roles", [])):
             raise InvalidTokenError()
+        g.user_id = token['sub']
+        g.roles = token.get('realm_access', {}).get('roles', [])
+        g.identity_claims = {'realm_roles': sorted(g.roles),
+                             'resource_roles': {name: sorted(value.get('roles', []))
+                                                for name, value in token.get('resource_access', {}).items()},
+                             'groups': sorted(token.get('groups', []))}
+        g.verified_identity = True
+        g.identity_expires = token['exp']
+        authorization = flask_request.headers.get('Authorization', '')
+        g.bearer = authorization[7:] if authorization.startswith('Bearer ') else None

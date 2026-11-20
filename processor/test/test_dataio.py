@@ -5,6 +5,49 @@ import pandas as pd
 from processor.process.util import dataio
 
 
+class TestTimeseriesConversion(unittest.TestCase):
+    def test_metadata_xy_and_nodata(self):
+        rows = [
+            {"ID": "X", "NAME": "X name", "fid": "record-X", "arisenFrom": "parent",
+             "validStartDate": "2000-01-01", "validEndDate": "2024-12-31", "note": "metadata",
+             "DATE_2024-06-30": "7", "DATE_2025-06-30": None},
+            {"ID": "Y", "NAME": "Y name", "arisenFrom": None, "validEndDate": None,
+             "DATE_2024-06-30": None, "DATE_2025-06-30": "9"},
+        ]
+        df = dataio.indicator_timeseries_to_dataframe(rows, "indicator", "unit")
+        self.assertEqual(list(df.columns), ["ID", "date", "value", "indicator_id", "spatial_unit_id"])
+        self.assertEqual(list(df["ID"]), ["X", "Y", "X", "Y"])
+        self.assertEqual(list(df["date"]), [pd.Timestamp("2024-06-30")] * 2 + [pd.Timestamp("2025-06-30")] * 2)
+        self.assertEqual(df["value"].iloc[0], "7")
+        self.assertTrue(pd.isna(df["value"].iloc[1]))
+        self.assertTrue(pd.isna(df["value"].iloc[2]))
+        self.assertEqual(df["value"].iloc[3], "9")
+        self.assertEqual(list(df["indicator_id"]), ["indicator"] * 4)
+        self.assertEqual(list(df["spatial_unit_id"]), ["unit"] * 4)
+
+    def test_custom_columns_and_minimal_properties(self):
+        df = dataio.indicator_timeseries_to_dataframe([{"ID": "X", "DATE_2024-06-30": 0}], date_col="when", value_col="amount")
+        self.assertEqual(list(df.columns), ["ID", "when", "amount"])
+        self.assertEqual(df.iloc[0].to_dict(), {"ID": "X", "when": pd.Timestamp("2024-06-30"), "amount": 0})
+
+    def test_empty_and_undated_have_no_invented_measurements(self):
+        for rows in [[], [{"ID": "X", "arisenFrom": "Y", "validEndDate": None, "note": "2024-01-01"}]]:
+            with self.subTest(rows=rows):
+                df = dataio.indicator_timeseries_to_dataframe(rows, "indicator", "unit")
+                self.assertTrue(df.empty)
+                self.assertEqual(list(df.columns), ["ID", "date", "value", "indicator_id", "spatial_unit_id"])
+                self.assertTrue(pd.api.types.is_datetime64_any_dtype(df["date"]))
+
+    def test_invalid_date_properties_fail(self):
+        for date_key in ["DATE_2024-02-30", "DATE_invalid", "DATE_2024-1-1"]:
+            with self.subTest(date_key=date_key), self.assertRaises(ValueError):
+                dataio.indicator_timeseries_to_dataframe([{"ID": "X", date_key: 1}])
+
+    def test_nonempty_rows_require_feature_id(self):
+        with self.assertRaises(KeyError):
+            dataio.indicator_timeseries_to_dataframe([{"DATE_2024-06-30": 1}])
+
+
 class TestDataio(unittest.TestCase):
     def setUp(self):
         self.base_data = [

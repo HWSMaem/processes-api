@@ -12,7 +12,7 @@ if not os.getenv("PYGEOAPI_OPENAPI"):
     os.environ["PYGEOAPI_OPENAPI"] = os.path.join(os.path.dirname(__file__), "default-openapi.yml")
 
 from authlib.integrations.flask_oauth2 import ResourceProtector
-from flask import Flask, send_from_directory, request
+from flask import Flask, send_from_directory, send_file, request, Response, abort
 
 from prefect.client.orchestration import get_client
 from prefect.server.schemas import filters
@@ -35,6 +35,10 @@ RESULTS_DIR = os.getenv('PROCESS_RESULTS_DIR', '/tmp')
 
 from pygeoapi import flask_app
 from pygeoapi.flask_app import STATIC_FOLDER, API_RULES, CONFIG, api_, processes_api, execute_from_flask
+from pygeoapi.process.base import JobNotFoundError, JobResultNotFoundError
+from access import ProcessingAccessPolicy, PREFIX
+
+api_.manager.access_policy = ProcessingAccessPolicy()
 
 JOB_CLEAN_NAME = "pygeoapi_job_clean"
 
@@ -147,27 +151,38 @@ def schedule_execution(schedule_id):
 @APP.route('/jobs/<job_id>',
            methods=['GET', 'DELETE'],
            endpoint=API_GET_JOBS)
-@require_oauth()
+@require_oauth(optional=True)
 def get_jobs(job_id=None):
     return flask_app.get_jobs(job_id)
 
 
 @APP.get('/jobs/<job_id>/results', endpoint=API_GET_JOB_RESULT)
-@require_oauth()
+@require_oauth(optional=True)
 def get_job_result(job_id=None):
     return flask_app.get_job_result(job_id)
 
 
 @APP.get('/jobs/<job_id>/results/<resource>', endpoint=API_GET_JOB_RESULT_RESOURCE)
-@require_oauth()
+@require_oauth(optional=True)
 def get_job_result_resource(job_id, resource):
-    return flask_app.get_job_result_resource(job_id, resource)
+    try:
+        mime, content = api_.manager.get_job_result_resource(job_id, resource)
+        return Response(content, mimetype=mime)
+    except (JobNotFoundError, JobResultNotFoundError):
+        abort(404)
 
 
 @APP.route('/results/<path:path>', endpoint=API_SEND_REPORT)
 @require_oauth()
 def send_report(path):
-    return send_from_directory('results', path)
+    try:
+        directory, filename = path.split('/', 1)
+        if not directory.startswith(PREFIX):
+            abort(404)
+        resolved, mime = api_.manager.get_authorized_file(directory[len(PREFIX):], filename)
+        return send_file(resolved, mimetype=mime, as_attachment=True)
+    except (ValueError, JobNotFoundError, JobResultNotFoundError):
+        abort(404)
 
 
 @APP.route('/exports/<job_id>', endpoint=API_DOWNLOAD_FILE)
@@ -249,7 +264,7 @@ async def init():
     parse_processes("custom")
     parse_processes("export")
 
-    if JOB_CLEAN_ENABLED:
+    if JOB_CLEAN_ENABLED.lower() == 'true':
         await init_job_clean()
     pass
 

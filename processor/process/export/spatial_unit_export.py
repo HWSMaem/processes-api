@@ -24,7 +24,7 @@ except ImportError:
 try:
     from ..base_export import ExportProcess
 except:
-    from ..base_export import ExportProcess
+    from processor.process.base_export import ExportProcess
     
 processName = "spatial_unit_export"
 @flow(persist_result=True, name=processName, flow_run_name=generate_flow_run_name)
@@ -105,7 +105,6 @@ class SpatialUnitExport(ExportProcess):
         try:
             # Load inputs
             inputs = config.inputs
-            logger.debug(inputs)
             # Extract all relevant inputs
             # in this case every IndicatorExport item of indicators has only one spatial unit id
             crs, exp_format, indicators = pykmhelper.process_spatial_unit_export_inputs(inputs)
@@ -126,17 +125,14 @@ class SpatialUnitExport(ExportProcess):
 
                     if "CSV" in exp_format:
                         filename, merged_gdf = pykmhelper.merge_multiple_dataframes(indicators)
-                        merged_gdf.to_csv(os.path.join(export_dir, rf"{filename}.csv"))
+                        merged_gdf.to_csv(os.path.join(export_dir, rf"{filename}.csv"), index=False)
                     if "EXCEL" in exp_format:
                         filename, merged_gdf = pykmhelper.merge_multiple_dataframes(indicators)
-                        merged_gdf.to_excel(os.path.join(export_dir, rf"{filename}.xlsx"))
+                        merged_gdf.to_excel(os.path.join(export_dir, rf"{filename}.xlsx"), index=False)
             except RuntimeError as e:
                 logger.error(f"A processing-error occurred during spatial unit indicator export: {e}")
                 raise RuntimeError(f"A processing-error occurred during spatial unit indicator export: {e}")
 
-        except Exception as e:
-          logger.error(f"An Error occurred during spatial unit export: {e}")
-          return {
-               "status": "failed",
-               "error": str(e)
-           }
+        except Exception:
+            logger.error('Export processing failed')
+            raise RuntimeError('Export processing failed') from None

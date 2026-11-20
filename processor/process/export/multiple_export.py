@@ -23,7 +23,7 @@ except ImportError:
 try:
     from ..base_export import ExportProcess
 except:
-    from ..base_export import ExportProcess
+    from processor.process.base_export import ExportProcess
     
 processName = "multiple_export"
 @flow(persist_result=True, name=processName, flow_run_name=generate_flow_run_name)
@@ -104,7 +104,6 @@ class MultipleExport(ExportProcess):
             # Load inputs
             inputs = config.inputs
 
-            logger.debug(inputs)
             # Extract all relevant inputs
             # in this case every IndicatorExport item of indicators has only one spatial unit id
             crs, indicators = pykmhelper.process_multiple_export_inputs(inputs)
@@ -125,10 +124,6 @@ class MultipleExport(ExportProcess):
                 logger.error(f"A processing-error occurred during multiple indicator export: {e}")
                 raise RuntimeError(f"A processing-error occurred during multiple indicator export: {e}")
 
-        except Exception as e:
-          logger.error(f"An Error occurred during multiple export: {e}")
-          return {
-               "status": "failed",
-               "error": str(e)
-           }
-        
+        except Exception:
+            logger.error('Export processing failed')
+            raise RuntimeError('Export processing failed') from None

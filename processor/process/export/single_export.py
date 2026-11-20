@@ -23,7 +23,7 @@ except ImportError:
 try:
     from ..base_export import ExportProcess
 except:
-    from ..base_export import ExportProcess
+    from processor.process.base_export import ExportProcess
     
 processName = "single_export"
 @flow(persist_result=True, name=processName, flow_run_name=generate_flow_run_name)
@@ -155,9 +155,6 @@ class SingleExport(ExportProcess):
                 logger.error(f"A processing-error occurred during georesources single export: {e}")
                 raise RuntimeError(f"A processing-error occurred during indicators single export: {e}")
 
-        except Exception as e:
-           logger.error(f"An Error occurred during single export: {e}")
-           return {
-               "status": "failed",
-               "error": str(e)
-           }
+        except Exception:
+            logger.error('Export processing failed')
+            raise RuntimeError('Export processing failed') from None

@@ -3,6 +3,8 @@ Authlib~=1.3.2
 babel~=2.17.0
 pygeofilter~=0.3.1
 Flask~=2.2.3
+# Flask 2.2's test client uses werkzeug.__version__, removed in Werkzeug 3.
+Werkzeug==2.3.8
 flask-cors~=5.0.1
 oauthlib~=3.2.2
 prefect==3.6.15
