@@ -571,19 +571,32 @@ class KommonitorProcess(BasePrefectProcessor):
                     "resultData": []
                 }
                 indicator_id = inputs["target_indicator_id"]
+                try:
+                    from processor.private_results import PrivatePersister, IndicatorPutWire
+                except ImportError:
+                    from private_results import PrivatePersister, IndicatorPutWire
+                persister = PrivatePersister(binding, dmc, effective_job_id)
                 for res in result.values:
                     ProcessingAccessPolicy().revalidate({'reads': dmc.reads}, binding)
+                    prepared = persister.prepare(indicator_id, res)
                     indicators_controller = openapi_client.api.IndicatorsApi(dmc)
                     try:
-                        resp = indicators_controller.update_indicator_as_body_with_http_info(
-                            indicator_id=indicator_id,
-                            indicator_data=res #["values"]
-                        )
+                        if prepared is not None:
+                            body, producer = prepared
+                            resp = indicators_controller.update_indicator_as_body_with_http_info(
+                                indicator_id=indicator_id, indicator_data=IndicatorPutWire.from_wire(body),
+                                x_kommonitor_producer_authorization=producer)
+                            persister.confirm(indicator_id, body, resp)
+                        else:
+                            resp = indicators_controller.update_indicator_as_body_with_http_info(
+                                indicator_id=indicator_id, indicator_data=IndicatorPutWire.from_wire({k:v for k,v in res.items() if k != 'spatial_unit_id'}))
                         if resp.status_code == 200:
                             output["resultData"].append(res["indicatorValues"])
                         else:
                             job_summary.mark_failed_job(res["applicableSpatialUnit"])
-                    except Exception as e: #except ApiException as e: (DataManagementAPI throws Validation error and no ApiException)
+                    except Exception as e: # Legacy summary semantics remain for fully public writes.
+                        if prepared is not None:
+                            raise PermissionError('Private result persistence failed') from None
                         logger.error('Indicator update failed (%s)', type(e).__name__)
                         job_summary.add_data_management_api_error("indicator", indicator_id, 404, "something is wrong with your submitted http body", res["applicableSpatialUnit"])
                         job_summary.mark_failed_job(res["applicableSpatialUnit"])

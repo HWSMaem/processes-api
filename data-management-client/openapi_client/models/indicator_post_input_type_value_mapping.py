@@ -19,8 +19,8 @@ import re  # noqa: F401
 import json
 
 from datetime import date
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt
-from typing import Any, ClassVar, Dict, List, Optional, Union
+from pydantic import BaseModel, ConfigDict, Field
+from typing import Any, ClassVar, Dict, List
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -28,9 +28,8 @@ class IndicatorPOSTInputTypeValueMapping(BaseModel):
     """
     IndicatorPOSTInputTypeValueMapping
     """ # noqa: E501
-    indicator_value: Optional[Union[StrictFloat, StrictInt]] = Field(default=None, description="the numeric extent of the indicator for the timestamp", alias="indicatorValue")
-    timestamp: Optional[date] = Field(default=None, description="timestamp consisting of year, month and day according to ISO 8601 (e.g. 2018-01-30)")
-    __properties: ClassVar[List[str]] = ["indicatorValue", "timestamp"]
+    timestamp: date = Field(description="timestamp consisting of year, month and day according to ISO 8601 (e.g. 2018-01-30)")
+    __properties: ClassVar[List[str]] = ["timestamp"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -83,7 +82,6 @@ class IndicatorPOSTInputTypeValueMapping(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
-            "indicatorValue": obj.get("indicatorValue"),
             "timestamp": obj.get("timestamp")
         })
         return _obj

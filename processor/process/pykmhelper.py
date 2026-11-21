@@ -1094,9 +1094,15 @@ class IndicatorType:
             DataManagementException: catch the datamanagementapierror correctly
         """
         try:
-            self.values = indicators_controller.get_indicator_by_spatial_unit_id_and_id_without_geometry(
-                            self.id, 
-                            spatial_unit)
+            # DM returns dynamic DATE_* columns and uppercase business IDs.
+            # Keep the generated transport/header path, but do not deserialize
+            # through its closed metadata model which drops those actual values.
+            response = indicators_controller.get_indicator_by_spatial_unit_id_and_id_without_geometry_without_preload_content(
+                self.id, spatial_unit)
+            response.read()
+            self.values = json.loads(response.data)
+            if not isinstance(self.values, list):
+                raise ValueError('Indicator values are not a record list')
         except (ForbiddenException, ApiException) as e:
             raise DataManagementException(e, self.id, "INDICATOR", e.status, spatial_unit)
 

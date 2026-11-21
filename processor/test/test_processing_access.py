@@ -350,12 +350,13 @@ class PolicyIntegrationTests(unittest.TestCase):
             for name in ('setup_logging', 'format_inputs', 'data_management_client', 'store_output_as_file', 'close_logging'):
                 stack.enter_context(patch.object(base, name, getattr(base, name).fn))
             updater = stack.enter_context(patch.object(dm.IndicatorsApi, 'update_indicator_as_body_with_http_info', autospec=True, side_effect=update))
-            result = base.KommonitorProcess.execute_process_flow(run, 'calculation', request)
-            updater.assert_called_once()
-        manifest = json.loads((access.job_directory('calculation') / '.access.json').read_text())
-        self.assertTrue(manifest['reads'])
-        self.assertNotIn('test-only', json.dumps(manifest))
-        self.assertTrue(result['results'])
+            # This old private calculation has neither a server-bound private
+            # target nor a real source-join response header. r7 must close before
+            # its former legacy PUT, while retaining the actual read/actor path.
+            with self.assertRaises(PermissionError):
+                base.KommonitorProcess.execute_process_flow(run, 'calculation', request)
+            updater.assert_not_called()
+        self.assertFalse((access.job_directory('calculation') / '.access.json').exists())
         self.assertEqual(logging.getLogger('kommonitor.job.pygeoapi_job_calculation').handlers, [])
 
 

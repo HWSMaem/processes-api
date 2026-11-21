@@ -1866,6 +1866,7 @@ class IndicatorsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1941,6 +1942,7 @@ class IndicatorsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2016,6 +2018,7 @@ class IndicatorsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2068,7 +2071,8 @@ class IndicatorsApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -2171,6 +2175,7 @@ class IndicatorsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2258,6 +2263,7 @@ class IndicatorsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2345,6 +2351,7 @@ class IndicatorsApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2406,7 +2413,8 @@ class IndicatorsApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -3054,11 +3062,11 @@ class IndicatorsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "List[Dict[str, str]]",
+            '200': "bytearray",
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3137,7 +3145,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3212,11 +3220,11 @@ class IndicatorsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "List[Dict[str, str]]",
+            '200': "bytearray",
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3269,7 +3277,8 @@ class IndicatorsApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -3371,11 +3380,11 @@ class IndicatorsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "List[Dict[str, str]]",
+            '200': "bytearray",
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3462,11 +3471,11 @@ class IndicatorsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "List[Dict[str, str]]",
+            '200': "bytearray",
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3553,11 +3562,11 @@ class IndicatorsApi:
         )
 
         _response_types_map: Dict[str, Optional[str]] = {
-            '200': "List[Dict[str, str]]",
+            '200': "bytearray",
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3619,7 +3628,8 @@ class IndicatorsApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -3721,7 +3731,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3808,7 +3818,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3895,7 +3905,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4042,7 +4052,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4117,7 +4127,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -4192,7 +4202,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5157,7 +5167,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5240,7 +5250,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5323,7 +5333,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5481,7 +5491,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5568,7 +5578,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5655,7 +5665,7 @@ class IndicatorsApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5747,6 +5757,7 @@ class IndicatorsApi:
         self,
         indicator_id: Annotated[StrictStr, Field(description="unique identifier of the selected indicator dataset")],
         indicator_data: Annotated[IndicatorPUTInputType, Field(description="indicator data")],
+        x_kommonitor_producer_authorization: Annotated[Optional[Annotated[str, Field(min_length=8, strict=True, max_length=16384)]], Field(description="Short-lived Bearer for trusted PA/PE persister only, independently validated with existing JwtDecoder (signature, fixed issuer, exp, nbf, DM audience, allowed client and bound service-account subject, private-result-producer role). Required with privateResult/marked writes; never forwarded from external callers, to scripts, reads or job output. Normal Authorization and actual source/target rights remain mandatory. Missing required setup is 503 without write.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -5768,6 +5779,8 @@ class IndicatorsApi:
         :type indicator_id: str
         :param indicator_data: indicator data (required)
         :type indicator_data: IndicatorPUTInputType
+        :param x_kommonitor_producer_authorization: Short-lived Bearer for trusted PA/PE persister only, independently validated with existing JwtDecoder (signature, fixed issuer, exp, nbf, DM audience, allowed client and bound service-account subject, private-result-producer role). Required with privateResult/marked writes; never forwarded from external callers, to scripts, reads or job output. Normal Authorization and actual source/target rights remain mandatory. Missing required setup is 503 without write.
+        :type x_kommonitor_producer_authorization: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -5793,6 +5806,7 @@ class IndicatorsApi:
         _param = self._update_indicator_as_body_serialize(
             indicator_id=indicator_id,
             indicator_data=indicator_data,
+            x_kommonitor_producer_authorization=x_kommonitor_producer_authorization,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -5802,10 +5816,15 @@ class IndicatorsApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
             '201': None,
-            '401': None,
-            '403': None,
-            '404': None,
+            '401': "PrivateResultError",
+            '403': "PrivateResultError",
+            '404': "PrivateResultError",
             '405': None,
+            '400': "PrivateResultError",
+            '409': "PrivateResultError",
+            '413': "PrivateResultError",
+            '500': "PrivateResultError",
+            '503': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5823,6 +5842,7 @@ class IndicatorsApi:
         self,
         indicator_id: Annotated[StrictStr, Field(description="unique identifier of the selected indicator dataset")],
         indicator_data: Annotated[IndicatorPUTInputType, Field(description="indicator data")],
+        x_kommonitor_producer_authorization: Annotated[Optional[Annotated[str, Field(min_length=8, strict=True, max_length=16384)]], Field(description="Short-lived Bearer for trusted PA/PE persister only, independently validated with existing JwtDecoder (signature, fixed issuer, exp, nbf, DM audience, allowed client and bound service-account subject, private-result-producer role). Required with privateResult/marked writes; never forwarded from external callers, to scripts, reads or job output. Normal Authorization and actual source/target rights remain mandatory. Missing required setup is 503 without write.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -5844,6 +5864,8 @@ class IndicatorsApi:
         :type indicator_id: str
         :param indicator_data: indicator data (required)
         :type indicator_data: IndicatorPUTInputType
+        :param x_kommonitor_producer_authorization: Short-lived Bearer for trusted PA/PE persister only, independently validated with existing JwtDecoder (signature, fixed issuer, exp, nbf, DM audience, allowed client and bound service-account subject, private-result-producer role). Required with privateResult/marked writes; never forwarded from external callers, to scripts, reads or job output. Normal Authorization and actual source/target rights remain mandatory. Missing required setup is 503 without write.
+        :type x_kommonitor_producer_authorization: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -5869,6 +5891,7 @@ class IndicatorsApi:
         _param = self._update_indicator_as_body_serialize(
             indicator_id=indicator_id,
             indicator_data=indicator_data,
+            x_kommonitor_producer_authorization=x_kommonitor_producer_authorization,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -5878,10 +5901,15 @@ class IndicatorsApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
             '201': None,
-            '401': None,
-            '403': None,
-            '404': None,
+            '401': "PrivateResultError",
+            '403': "PrivateResultError",
+            '404': "PrivateResultError",
             '405': None,
+            '400': "PrivateResultError",
+            '409': "PrivateResultError",
+            '413': "PrivateResultError",
+            '500': "PrivateResultError",
+            '503': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5899,6 +5927,7 @@ class IndicatorsApi:
         self,
         indicator_id: Annotated[StrictStr, Field(description="unique identifier of the selected indicator dataset")],
         indicator_data: Annotated[IndicatorPUTInputType, Field(description="indicator data")],
+        x_kommonitor_producer_authorization: Annotated[Optional[Annotated[str, Field(min_length=8, strict=True, max_length=16384)]], Field(description="Short-lived Bearer for trusted PA/PE persister only, independently validated with existing JwtDecoder (signature, fixed issuer, exp, nbf, DM audience, allowed client and bound service-account subject, private-result-producer role). Required with privateResult/marked writes; never forwarded from external callers, to scripts, reads or job output. Normal Authorization and actual source/target rights remain mandatory. Missing required setup is 503 without write.")] = None,
         _request_timeout: Union[
             None,
             Annotated[StrictFloat, Field(gt=0)],
@@ -5920,6 +5949,8 @@ class IndicatorsApi:
         :type indicator_id: str
         :param indicator_data: indicator data (required)
         :type indicator_data: IndicatorPUTInputType
+        :param x_kommonitor_producer_authorization: Short-lived Bearer for trusted PA/PE persister only, independently validated with existing JwtDecoder (signature, fixed issuer, exp, nbf, DM audience, allowed client and bound service-account subject, private-result-producer role). Required with privateResult/marked writes; never forwarded from external callers, to scripts, reads or job output. Normal Authorization and actual source/target rights remain mandatory. Missing required setup is 503 without write.
+        :type x_kommonitor_producer_authorization: str
         :param _request_timeout: timeout setting for this request. If one
                                  number provided, it will be total request
                                  timeout. It can also be a pair (tuple) of
@@ -5945,6 +5976,7 @@ class IndicatorsApi:
         _param = self._update_indicator_as_body_serialize(
             indicator_id=indicator_id,
             indicator_data=indicator_data,
+            x_kommonitor_producer_authorization=x_kommonitor_producer_authorization,
             _request_auth=_request_auth,
             _content_type=_content_type,
             _headers=_headers,
@@ -5954,10 +5986,15 @@ class IndicatorsApi:
         _response_types_map: Dict[str, Optional[str]] = {
             '200': None,
             '201': None,
-            '401': None,
-            '403': None,
-            '404': None,
+            '401': "PrivateResultError",
+            '403': "PrivateResultError",
+            '404': "PrivateResultError",
             '405': None,
+            '400': "PrivateResultError",
+            '409': "PrivateResultError",
+            '413': "PrivateResultError",
+            '500': "PrivateResultError",
+            '503': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -5970,6 +6007,7 @@ class IndicatorsApi:
         self,
         indicator_id,
         indicator_data,
+        x_kommonitor_producer_authorization,
         _request_auth,
         _content_type,
         _headers,
@@ -5995,12 +6033,21 @@ class IndicatorsApi:
             _path_params['indicatorId'] = indicator_id
         # process the query parameters
         # process the header parameters
+        if x_kommonitor_producer_authorization is not None:
+            _header_params['X-Kommonitor-Producer-Authorization'] = x_kommonitor_producer_authorization
         # process the form parameters
         # process the body parameter
         if indicator_data is not None:
             _body_params = indicator_data
 
 
+        # set the HTTP header `Accept`
+        if 'Accept' not in _header_params:
+            _header_params['Accept'] = self.api_client.select_header_accept(
+                [
+                    'application/json'
+                ]
+            )
 
         # set the HTTP header `Content-Type`
         if _content_type:

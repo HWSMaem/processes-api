@@ -19,8 +19,9 @@ import re  # noqa: F401
 import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
-from typing import Any, ClassVar, Dict, List
+from typing import Any, ClassVar, Dict, List, Optional
 from openapi_client.models.indicator_post_input_type_indicator_values import IndicatorPOSTInputTypeIndicatorValues
+from openapi_client.models.private_result_write_input import PrivateResultWriteInput
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -33,7 +34,8 @@ class IndicatorPUTInputType(BaseModel):
     indicator_values: List[IndicatorPOSTInputTypeIndicatorValues] = Field(description="an array of entries containing indicator values and mapping to spatial features via identifiers", alias="indicatorValues")
     is_public: StrictBool = Field(description="flag whether the resource is publicly accessible", alias="isPublic")
     owner_id: StrictStr = Field(description="identifier of the owning group", alias="ownerId")
-    __properties: ClassVar[List[str]] = ["permissions", "applicableSpatialUnit", "indicatorValues", "isPublic", "ownerId"]
+    private_result: Optional[PrivateResultWriteInput] = Field(default=None, alias="privateResult")
+    __properties: ClassVar[List[str]] = ["permissions", "applicableSpatialUnit", "indicatorValues", "isPublic", "ownerId", "privateResult"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -81,6 +83,9 @@ class IndicatorPUTInputType(BaseModel):
                 if _item_indicator_values:
                     _items.append(_item_indicator_values.to_dict())
             _dict['indicatorValues'] = _items
+        # override the default output from pydantic by calling `to_dict()` of private_result
+        if self.private_result:
+            _dict['privateResult'] = self.private_result.to_dict()
         return _dict
 
     @classmethod
@@ -97,7 +102,8 @@ class IndicatorPUTInputType(BaseModel):
             "applicableSpatialUnit": obj.get("applicableSpatialUnit"),
             "indicatorValues": [IndicatorPOSTInputTypeIndicatorValues.from_dict(_item) for _item in obj["indicatorValues"]] if obj.get("indicatorValues") is not None else None,
             "isPublic": obj.get("isPublic"),
-            "ownerId": obj.get("ownerId")
+            "ownerId": obj.get("ownerId"),
+            "privateResult": PrivateResultWriteInput.from_dict(obj["privateResult"]) if obj.get("privateResult") is not None else None
         })
         return _obj
 

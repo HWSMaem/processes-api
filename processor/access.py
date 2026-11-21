@@ -13,6 +13,12 @@ import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
+from contextlib import contextmanager
+
+try:
+    from . import private_results
+except ImportError:
+    import private_results
 
 import requests
 from flask import g, has_request_context
@@ -215,13 +221,29 @@ class ProvenanceClient(ApiClient):
     def __init__(self, configuration):
         super().__init__(configuration)
         self.reads = []
+        self.capture_invalid = False
+        self._policy_depth = 0
+
+    @contextmanager
+    def policy_read(self):
+        self._policy_depth += 1
+        try:
+            yield
+        finally:
+            self._policy_depth -= 1
 
     def call_api(self, method, url, *args, **kwargs):
         origin = self.configuration.host.rstrip('/')
         if not url.startswith(origin + '/'):
             raise PermissionError('Unexpected DM provider')
-        response = super().call_api(method, url, *args, **kwargs)
+        # No producer header can reach a source read, including custom callers.
         if method.upper() == 'GET':
+            headers = kwargs.get('header_params', args[0] if args else {}) or {}
+            if any(str(k).lower() == 'x-kommonitor-producer-authorization' for k in headers):
+                raise PermissionError('Producer credential is not a read credential')
+        kwargs.setdefault('_request_timeout', (5, 20))
+        response = super().call_api(method, url, *args, **kwargs)
+        if method.upper() == 'GET' and not self._policy_depth:
             response.read()
             if not 200 <= response.status < 300:
                 raise PermissionError('DM source is not readable')
@@ -229,8 +251,15 @@ class ProvenanceClient(ApiClient):
                 data = json.loads(response.data)
             except (ValueError, TypeError):
                 raise PermissionError('DM source provenance is not JSON') from None
-            self.reads.append({'path': url[len(origin):], 'digest': digest(data),
-                               'contributions': readable_contributions(data)})
+            observation = {'path': url[len(origin):], 'digest': digest(data),
+                           'contributions': readable_contributions(data)}
+            try:
+                observation['r7'] = private_results.capture(observation['path'], data, response.getheaders())
+            except Exception:
+                # Existing exports keep their original boundary. A private persister
+                # rejects any unrecognized dynamic read instead of inventing provenance.
+                self.capture_invalid = True
+            self.reads.append(observation)
         return response
 
 
@@ -273,6 +302,7 @@ class ProcessingAccessPolicy:
             binding['dm_context_mode'] = os.getenv('PROCESS_DM_CONTEXT_MODE', 'exchange')
             if binding['dm_context_mode'] not in {'request', 'exchange'}:
                 raise PermissionError('Invalid DM context configuration')
+        private_results.bind_targets(binding, inputs)
         execution_request.properties = {'user_id': owner, 'access': binding}
         binding['planned_reads'] = self.prepare_sources(execution_request, binding)
 
@@ -282,10 +312,17 @@ class ProcessingAccessPolicy:
         selected = Path(inspect.getfile(processor.__class__)).resolve()
         if not selected.is_relative_to(root):
             raise PermissionError('Processor is outside the installed PA source')
-        paths = [selected, root / 'access.py', root / 'process/base.py',
-                 root / 'process/base_export.py', root / 'process/pykmhelper.py']
+        # Bind all installed processor/helper Python sources. The operator allows
+        # the deterministic bundle digest, not an arbitrary user-provided script.
+        paths = sorted({selected, *root.glob('*.py'), *root.joinpath('process').rglob('*.py')})
         execution_request.properties['access']['code'] = {
             path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+        code = execution_request.properties['access']['code']
+        bundle = hashlib.sha256(json.dumps(code, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        execution_request.properties['access']['processor_code'] = {'resourceId': execution_request.properties['access']['process'], 'sha256': bundle}
+        for target in execution_request.properties['access'].get('private_targets', []):
+            if target['processorId'] != execution_request.properties['access']['process'] or target['sha256'] != bundle:
+                raise PermissionError('Configured processor bytes differ from installed source')
 
     def prepare_sources(self, request, binding):
         """Use the existing generated readers to bind export inputs before queueing.
@@ -367,6 +404,11 @@ class ProcessingAccessPolicy:
             headers = {'Authorization': 'Bearer ' + client.configuration.access_token} if binding['mode'] == 'private' else {}
             response = client.call_api('GET', client.configuration.host.rstrip('/') + path, header_params=headers)
             current = readable_contributions(json.loads(response.data))
+            original = source.get('r7', {}).get('source')
+            if original and original.get('sourceJoinId'):
+                actual = private_results.capture(path, json.loads(response.data), response.getheaders())['source']
+                if actual['sourceJoinId'] != original['sourceJoinId'] or (original.get('privateResultRevision') and not actual.get('privateResultRevision')):
+                    raise PermissionError('Used source join/revision is no longer readable')
             if not still_readable(source['contributions'], current):
                 raise PermissionError('A required source contribution is no longer readable')
 

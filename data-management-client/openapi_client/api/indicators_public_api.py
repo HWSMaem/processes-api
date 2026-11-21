@@ -105,6 +105,7 @@ class IndicatorsPublicApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -180,6 +181,7 @@ class IndicatorsPublicApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -255,6 +257,7 @@ class IndicatorsPublicApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -307,7 +310,8 @@ class IndicatorsPublicApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -410,6 +414,7 @@ class IndicatorsPublicApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -497,6 +502,7 @@ class IndicatorsPublicApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -584,6 +590,7 @@ class IndicatorsPublicApi:
 
         _response_types_map: Dict[str, Optional[str]] = {
             '200': "bytearray",
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -645,7 +652,8 @@ class IndicatorsPublicApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -1297,7 +1305,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1376,7 +1384,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1455,7 +1463,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1508,7 +1516,8 @@ class IndicatorsPublicApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -1614,7 +1623,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1705,7 +1714,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1796,7 +1805,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -1858,7 +1867,8 @@ class IndicatorsPublicApi:
         if 'Accept' not in _header_params:
             _header_params['Accept'] = self.api_client.select_header_accept(
                 [
-                    'application/octed-stream'
+                    'application/octed-stream', 
+                    'application/json'
                 ]
             )
 
@@ -1960,7 +1970,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2047,7 +2057,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2134,7 +2144,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2281,7 +2291,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2356,7 +2366,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2431,7 +2441,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2831,7 +2841,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2910,7 +2920,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -2989,7 +2999,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3138,7 +3148,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3221,7 +3231,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,
@@ -3304,7 +3314,7 @@ class IndicatorsPublicApi:
             '400': None,
             '401': None,
             '403': None,
-            '404': None,
+            '404': "PrivateResultError",
         }
         response_data = self.api_client.call_api(
             *_param,

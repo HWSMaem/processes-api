@@ -18,8 +18,9 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 from typing import Any, ClassVar, Dict, List, Optional
+from typing_extensions import Annotated
 from openapi_client.models.permission_level_type import PermissionLevelType
 from typing import Optional, Set
 from typing_extensions import Self
@@ -34,7 +35,19 @@ class IndicatorSpatialUnitJoinItem(BaseModel):
     spatial_unit_name: StrictStr = Field(description="name of the applicable spatial unit", alias="spatialUnitName")
     user_permissions: Optional[List[PermissionLevelType]] = Field(default=None, description="list of permissions that are effective on this dataset for the current user", alias="userPermissions")
     is_public: Optional[StrictBool] = Field(default=None, description="flag whether the resource is publicly accessible", alias="isPublic")
-    __properties: ClassVar[List[str]] = ["permissions", "ownerId", "spatialUnitId", "spatialUnitName", "userPermissions", "isPublic"]
+    private_result_generation: Optional[Annotated[int, Field(strict=True, ge=1)]] = Field(default=None, description="Only for already visible marked joins. Current generation for expectedGeneration. Absence does not authorize legacy-join conversion.", alias="privateResultGeneration")
+    private_result_state: Optional[StrictStr] = Field(default=None, description="Read-only guard state only; no provenance/source IDs. BLOCKED and FAILED never deliver regional values.", alias="privateResultState")
+    __properties: ClassVar[List[str]] = ["permissions", "ownerId", "spatialUnitId", "spatialUnitName", "userPermissions", "isPublic", "privateResultGeneration", "privateResultState"]
+
+    @field_validator('private_result_state')
+    def private_result_state_validate_enum(cls, value):
+        """Validates the enum"""
+        if value is None:
+            return value
+
+        if value not in set(['ACTIVE', 'BLOCKED', 'FAILED']):
+            raise ValueError("must be one of enum values ('ACTIVE', 'BLOCKED', 'FAILED')")
+        return value
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -66,8 +79,12 @@ class IndicatorSpatialUnitJoinItem(BaseModel):
         * `None` is only added to the output dict for nullable fields that
           were set at model initialization. Other fields with value `None`
           are ignored.
+        * OpenAPI `readOnly` fields are excluded.
+        * OpenAPI `readOnly` fields are excluded.
         """
         excluded_fields: Set[str] = set([
+            "private_result_generation",
+            "private_result_state",
         ])
 
         _dict = self.model_dump(
@@ -92,7 +109,9 @@ class IndicatorSpatialUnitJoinItem(BaseModel):
             "spatialUnitId": obj.get("spatialUnitId"),
             "spatialUnitName": obj.get("spatialUnitName"),
             "userPermissions": obj.get("userPermissions"),
-            "isPublic": obj.get("isPublic")
+            "isPublic": obj.get("isPublic"),
+            "privateResultGeneration": obj.get("privateResultGeneration"),
+            "privateResultState": obj.get("privateResultState")
         })
         return _obj
 

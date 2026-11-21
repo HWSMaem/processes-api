@@ -18,22 +18,23 @@ import pprint
 import re  # noqa: F401
 import json
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
-from typing import Any, ClassVar, Dict, List, Union
-from typing_extensions import Annotated
+from pydantic import ConfigDict, Field, StrictStr, field_validator
+from typing import Any, ClassVar, Dict, List, Optional
+from openapi_client.models.abstract_classification_mapping_type import AbstractClassificationMappingType
+from openapi_client.models.classification_type_enum import ClassificationTypeEnum
 from openapi_client.models.default_classification_mapping_item_type import DefaultClassificationMappingItemType
 from typing import Optional, Set
 from typing_extensions import Self
 
-class DefaultClassificationMappingType(BaseModel):
+class DefaultClassificationMappingType(AbstractClassificationMappingType):
     """
     DefaultClassificationMappingType
     """ # noqa: E501
-    color_brewer_scheme_name: StrictStr = Field(description="the name of the colorBrewer color scheme used to define the colors for classification (see project http://colorbrewer2.org/#type=sequential&scheme=BuGn&n=3 for colorSchemes). Set to 'INDIVIDUAL' if colors are set arbitrarily.", alias="colorBrewerSchemeName")
-    num_classes: Union[Annotated[float, Field(le=9, strict=True, ge=1)], Annotated[int, Field(le=9, strict=True, ge=1)]] = Field(description="the number of classes", alias="numClasses")
     classification_method: StrictStr = Field(description="the classification method as enumeration", alias="classificationMethod")
+    individual_colors: Optional[List[StrictStr]] = Field(default=None, description="array of individual colors used for classification as hex color code", alias="individualColors")
+    labels: Optional[List[StrictStr]] = Field(default=None, description="array of labels for each class")
     items: List[DefaultClassificationMappingItemType] = Field(description="array of classification mapping items. each item holds the break values for a certain spatial unit. not all spatial units of a certain indicator must be set.")
-    __properties: ClassVar[List[str]] = ["colorBrewerSchemeName", "numClasses", "classificationMethod", "items"]
+    __properties: ClassVar[List[str]] = ["classificationType", "colorBrewerSchemeName", "numClasses", "classificationMethod", "individualColors", "labels", "items"]
 
     @field_validator('classification_method')
     def classification_method_validate_enum(cls, value):
@@ -100,9 +101,12 @@ class DefaultClassificationMappingType(BaseModel):
             return cls.model_validate(obj)
 
         _obj = cls.model_validate({
+            "classificationType": obj.get("classificationType"),
             "colorBrewerSchemeName": obj.get("colorBrewerSchemeName"),
             "numClasses": obj.get("numClasses"),
             "classificationMethod": obj.get("classificationMethod"),
+            "individualColors": obj.get("individualColors"),
+            "labels": obj.get("labels"),
             "items": [DefaultClassificationMappingItemType.from_dict(_item) for _item in obj["items"]] if obj.get("items") is not None else None
         })
         return _obj

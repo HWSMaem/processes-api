@@ -21,6 +21,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from typing import Any, ClassVar, Dict, List, Optional
 from openapi_client.models.indicator_post_input_type_value_mapping import IndicatorPOSTInputTypeValueMapping
+from openapi_client.models.indicator_value_type_enum import IndicatorValueTypeEnum
 from typing import Optional, Set
 from typing_extensions import Self
 
@@ -29,8 +30,9 @@ class IndicatorPOSTInputTypeIndicatorValues(BaseModel):
     IndicatorPOSTInputTypeIndicatorValues
     """ # noqa: E501
     spatial_reference_key: Optional[StrictStr] = Field(default=None, description="identifier (uuid) of the spatial feature to which the values shall be applied", alias="spatialReferenceKey")
-    value_mapping: Optional[List[IndicatorPOSTInputTypeValueMapping]] = Field(default=None, description="an array of entries mapping an indicator value to a timestamp as mapping key", alias="valueMapping")
-    __properties: ClassVar[List[str]] = ["spatialReferenceKey", "valueMapping"]
+    value_type: Optional[IndicatorValueTypeEnum] = Field(default=None, description="Informational field indicating the type of mapping values inside this container.", alias="valueType")
+    value_mapping: List[IndicatorPOSTInputTypeValueMapping] = Field(description="an array of entries mapping an indicator value to a timestamp as mapping key", alias="valueMapping")
+    __properties: ClassVar[List[str]] = ["spatialReferenceKey", "valueType", "valueMapping"]
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -91,6 +93,7 @@ class IndicatorPOSTInputTypeIndicatorValues(BaseModel):
 
         _obj = cls.model_validate({
             "spatialReferenceKey": obj.get("spatialReferenceKey"),
+            "valueType": obj.get("valueType"),
             "valueMapping": [IndicatorPOSTInputTypeValueMapping.from_dict(_item) for _item in obj["valueMapping"]] if obj.get("valueMapping") is not None else None
         })
         return _obj
