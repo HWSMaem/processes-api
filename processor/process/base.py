@@ -531,6 +531,56 @@ class KommonitorProcess(BasePrefectProcessor):
         super().__init__(processor_def)
 
     @staticmethod
+    def prepare_process_handoff(run, job_id, execution_request, *, spatial_unit_id, target_times):
+        """Internal, in-memory preparation using ordinary personal authorization.
+
+        This is not a recovery authorization entry. BLOCKED/FAILED targets still
+        fail in PrivatePersister. A future operator continuation must supply a
+        real maintenance capability bound to its ticket, database/service,
+        target, generation and complete times before closed targets can be used.
+        Request properties/flags never provide that capability. The caller owns
+        the ephemeral typed body and separate Producer and must not log/store it.
+        No Prefect task/result, artifact, HTTP write or confirmation is created.
+        """
+        import inspect
+        from pathlib import Path
+        try:
+            from processor.private_results import PrivatePersister
+        except ImportError:
+            from private_results import PrivatePersister
+
+        binding = validate_binding(execution_request, verify_code=True)
+        if binding.get('mode') != 'private' or binding.get('kind') != 'personal':
+            raise PermissionError('Private execution context required')
+        job_directory(job_id)  # Validate the existing job identifier without writing.
+        function = getattr(run, 'fn', run)
+        # Only the bound installed processor method may compute. An arbitrary
+        # callable cannot replace the installed implementation at this seam.
+        parts = getattr(function, '__qualname__', '').split('.')
+        module = sys.modules.get(getattr(function, '__module__', ''))
+        processor = getattr(module, parts[0], None) if len(parts) == 2 else None
+        installed = getattr(getattr(processor, 'run', None), 'fn', None)
+        if not isinstance(processor, type) or not issubclass(processor, KommonitorProcess) or installed is not function or binding['process'] not in (processor.__name__, processor.detailed_process_description.id):
+            raise PermissionError('Installed processor callable required')
+        root = Path(__file__).resolve().parents[1]
+        source = Path(inspect.getfile(function)).resolve()
+        if not source.is_relative_to(root) or source.relative_to(root).as_posix() not in binding['code']:
+            raise PermissionError('Installed processor source binding required')
+        inputs = getattr(format_inputs, 'fn', format_inputs)(execution_request)
+        if inputs.get('target_spatial_units') != [spatial_unit_id]:
+            raise PermissionError('Exactly one target spatial unit required')
+        logger = logging.Logger('kommonitor.in_memory')
+        logger.disabled = True
+        config = KommonitorProcessConfig(PREFIX + job_id, inputs, '', PROCESSES_API_URL)
+        with make_client(binding) as client:
+            status, result, summary = function(config=config, logger=logger, data_management_client=client)
+            if status != JobStatus.successful or any(row.get('errorsOccurred') for row in summary.summary):
+                raise PermissionError('Complete successful calculation required')
+            ProcessingAccessPolicy().revalidate({'reads': client.reads}, binding)
+            return PrivatePersister(binding, client, job_id).prepare_handoff(
+                inputs['target_indicator_id'], result.values, spatial_unit_id, target_times)
+
+    @staticmethod
     def execute_process_flow(
             run: Task,
             job_id: str,

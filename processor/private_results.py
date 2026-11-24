@@ -253,6 +253,32 @@ class PrivatePersister:
     def __init__(self,binding,client,job):
         self.binding=binding;self.client=client;self.job=job;self.generations={}
 
+    def prepare_handoff(self,indicator,results,spatial,target_times):
+        """One complete typed PUT, retaining the normal target/source policy.
+
+        target_times is an exact completeness constraint, never authority to
+        overwrite a closed join or choose a different expected generation.
+        The existing materializer alone owns provenance and Producer acquisition.
+        """
+        if not isinstance(target_times,(list,tuple)) or not 0 < len(target_times) <= 256:
+            raise PermissionError('Complete target times required')
+        try:
+            expected=sorted(target_times)
+            if len(set(expected))!=len(expected) or any(dt.date.fromisoformat(t).isoformat()!=t for t in expected):
+                raise ValueError()
+            if len(results)!=1 or results[0].get('spatial_unit_id')!=spatial:
+                raise ValueError()
+            rows=results[0].get('indicatorValues')
+            if not rows or any(sorted(v['timestamp'] for v in row['valueMapping'])!=expected for row in rows):
+                raise ValueError()
+        except (TypeError,ValueError,KeyError,AttributeError):
+            raise PermissionError('Complete single-target calculation required') from None
+        prepared=self.prepare(indicator,results[0])
+        if prepared is None:
+            raise PermissionError('Private target preparation required')
+        body,producer=prepared
+        return IndicatorPutWire.from_wire(body),producer
+
     def prepare(self,indicator,res):
         # res contains an internal level hint; it is never part of the PUT wire.
         spatial=res.get('spatial_unit_id')

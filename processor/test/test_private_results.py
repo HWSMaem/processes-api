@@ -162,6 +162,12 @@ class PrivateResultTests(unittest.TestCase):
                 manifest=json.loads((access.job_directory(job)/'.access.json').read_text())
                 self.assertTrue(any(r.get('r7',{}).get('source',{}).get('selector',{}).get('type')=='VALUES_WITHOUT_GEOMETRY' for r in manifest['reads']))
                 self.assertNotIn('synthetic-producer',json.dumps(manifest))
+                self.effects=[]
+                wire,producer=base.KommonitorProcess.prepare_process_handoff(cls.run,job,request,spatial_unit_id='S',target_times=['2021-01-01','2022-01-01'])
+                self.assertFalse(self.effects)
+                actual={row['spatialReferenceKey']:{v['timestamp']:v['indicatorValue'] for v in row['valueMapping']} for row in wire.to_dict()['indicatorValues']}
+                self.assertEqual(actual,{row['spatialReferenceKey']:{v['timestamp']:v['indicatorValue'] for v in row['valueMapping']} for row in body['indicatorValues']})
+                self.assertEqual(producer,'Bearer synthetic-producer')
 
     def test_private_inputs_cannot_be_published_and_catalogue_cannot_disappear(self):
         self.read();self.binding['private_targets']=[];self.body['isPublic']=True
@@ -169,6 +175,113 @@ class PrivateResultTests(unittest.TestCase):
         self.body['isPublic']=False
         self.client.reads.append({'path':'/spatial-units','r7':private.capture('/spatial-units',[],{})})
         with self.assertRaises(PermissionError):self.persister.prepare('T',self.body)
+
+    def test_in_memory_bound_calculation_returns_complete_typed_put_without_write(self):
+        request=self.calculation_request()
+        self.target['applicableSpatialUnits']=[dict(spatialUnitId='S',spatialUnitName='Level',permissions=['viewer'],isPublic=False,ownerId='owner',privateResultState='ACTIVE',privateResultGeneration=3)]
+        self.generation=3
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(base,'runtime',NS(flow_run=NS(name='pygeoapi_job_handoff',id='handoff'))))
+            for name in ('setup_logging','format_inputs','data_management_client','store_output_as_file','close_logging'):
+                stack.enter_context(patch.object(base,name,getattr(base,name).fn))
+            # The baseline has only the ordinary writer. Exercise that real
+            # calculation/HTTP path for RED, rather than an absent-method error.
+            handoff=getattr(base.KommonitorProcess,'prepare_process_handoff',None)
+            if handoff is None:
+                result=base.KommonitorProcess.execute_process_flow(KmIndicatorSum.run.fn,'handoff',request)
+            else:
+                result=handoff(KmIndicatorSum.run,'handoff',request,spatial_unit_id='S',target_times=['2021-01-01','2022-01-01'])
+        self.assertEqual(self.effects,[], 'Preparing a complete in-memory PUT must not send ordinary HTTP PUT')
+        wire,producer=result
+        self.assertIsInstance(wire,private.IndicatorPutWire)
+        self.assertEqual(producer,'Bearer synthetic-producer')
+        body=dm.ApiClient().sanitize_for_serialization(wire)
+        self.assertEqual({v['timestamp']:v['indicatorValue'] for v in body['indicatorValues'][0]['valueMapping']},{'2021-01-01':2,'2022-01-01':3})
+        self.assertEqual([t['timestamp'] for t in body['privateResult']['targetTimes']],['2021-01-01','2022-01-01'])
+        self.assertEqual(body['privateResult']['expectedGeneration'],3)
+        self.assertEqual(body['privateResult']['codeBindings'],[request.properties['access']['processor_code']])
+        self.assertEqual(body['privateResult']['actorSubject'],'actor')
+        self.assertTrue(any(s['sourceJoinId']=='source-join' for s in body['privateResult']['targetTimes'][0]['sources'] if s['resourceType']=='INDICATOR'))
+        self.assertEqual(body['privateResult']['outputDigest'],private.output_digest('T','S',body))
+        self.assertFalse(access.job_directory('handoff').exists())
+
+    def test_closed_targets_and_forged_request_controls_never_authorize_handoff_or_normal_write(self):
+        request=self.calculation_request()
+        request.properties['maintenance']={'verified':True,'ticket':'forged','expectedGeneration':3}
+        request.properties['access']['maintenance_verified']=True
+        for state in ('BLOCKED','FAILED'):
+            self.target['applicableSpatialUnits']=[dict(spatialUnitId='S',spatialUnitName='Level',permissions=['viewer'],isPublic=False,ownerId='owner',privateResultState=state,privateResultGeneration=3)]
+            with self.subTest(state=state),ExitStack() as stack:
+                stack.enter_context(patch.object(base,'runtime',NS(flow_run=NS(name='pygeoapi_job_closed',id='closed'))))
+                for name in ('setup_logging','format_inputs','data_management_client','store_output_as_file','close_logging'):
+                    stack.enter_context(patch.object(base,name,getattr(base,name).fn))
+                with self.assertRaises(PermissionError):
+                    base.KommonitorProcess.execute_process_flow(KmIndicatorSum.run.fn,'closed',request)
+                with self.assertRaises(PermissionError):
+                    base.KommonitorProcess.prepare_process_handoff(KmIndicatorSum.run,'closed',request,spatial_unit_id='S',target_times=['2021-01-01','2022-01-01'])
+        self.assertFalse(self.effects)
+        self.assertFalse((access.job_directory('closed')/'.access.json').exists())
+
+    def test_handoff_rejects_expired_identity_unbound_callable_and_incomplete_times(self):
+        request=self.calculation_request()
+        call=lambda **kw: base.KommonitorProcess.prepare_process_handoff(KmIndicatorSum.run,'handoff',request,spatial_unit_id='S',**kw)
+        for times in ([],['2021-01-01'],['2021-01-01','2022-01-01','2023-01-01'],['2021-01-01','2021-01-01']):
+            with self.subTest(times=times),self.assertRaises(PermissionError):call(target_times=times)
+        fake=Mock()
+        with self.assertRaises(PermissionError):
+            base.KommonitorProcess.prepare_process_handoff(fake,'handoff',request,spatial_unit_id='S',target_times=['2021-01-01','2022-01-01'])
+        fake.assert_not_called()
+        g.identity_expires=time.time()-1
+        with self.assertRaises(PermissionError):call(target_times=['2021-01-01','2022-01-01'])
+        self.assertFalse(self.effects)
+        self.assertFalse(access.job_directory('handoff').exists())
+
+    def test_handoff_requires_identity_from_existing_introspection_validator(self):
+        from processor import auth
+        from authlib.oauth2.rfc6750 import InvalidTokenError
+        validator=auth.KomMonitorIntrospectTokenValidator()
+        claims={'active':True,'sub':'actor','exp':time.time()+60,'realm_access':{'roles':['kommonitor-creator']}}
+        response=Mock();response.json.return_value=claims;response.content=b'synthetic-introspection'
+        g.verified_identity=False
+        with patch.object(auth.requests,'post',return_value=response):
+            token=validator.introspect_token('Bearer synthetic-actor')
+            self.assertFalse(g.verified_identity)
+            validator.validate_token(token,[],None)
+        request=self.calculation_request()
+        wire,_=base.KommonitorProcess.prepare_process_handoff(KmIndicatorSum.run,'introspected',request,spatial_unit_id='S',target_times=['2021-01-01','2022-01-01'])
+        self.assertEqual(wire.to_dict()['privateResult']['actorSubject'],'actor')
+        response.json.return_value=dict(claims,active=False)
+        with patch.object(auth.requests,'post',return_value=response):
+            token=validator.introspect_token('Bearer synthetic-actor')
+            with self.assertRaises(InvalidTokenError):validator.validate_token(token,[],None)
+        with self.assertRaises(PermissionError):
+            base.KommonitorProcess.prepare_process_handoff(KmIndicatorSum.run,'introspected',request,spatial_unit_id='S',target_times=['2021-01-01','2022-01-01'])
+        self.assertFalse(self.effects)
+
+    def test_handoff_reuses_lossless_wire_for_nodata_and_rejects_partial_or_multiple_results(self):
+        self.read()
+        self.body['indicatorValues'][0]['valueMapping'].append({'timestamp':'2022-01-01','indicatorValue':None})
+        wire,producer=self.persister.prepare_handoff('T',[self.body],'S',['2022-01-01','2021-01-01'])
+        original=wire.to_dict()
+        self.assertIsNone(original['indicatorValues'][0]['valueMapping'][1]['indicatorValue'])
+        self.body['indicatorValues'][0]['valueMapping'][0]['indicatorValue']=999
+        self.assertEqual(wire.to_dict(),original)
+        altered=wire.to_dict();altered['permissions']=[]
+        self.assertEqual(wire.to_dict(),original)
+        self.assertEqual(producer,'Bearer synthetic-producer')
+        for results,spatial in (([], 'S'),([self.body,self.body],'S'),([self.body],'other')):
+            with self.assertRaises(PermissionError):self.persister.prepare_handoff('T',results,spatial,['2021-01-01','2022-01-01'])
+        self.assertFalse(self.effects)
+
+    def calculation_request(self):
+        request=ExecuteRequest(inputs=dict(target_indicator_id='T',target_spatial_units=['S'],target_time={'value':{'mode':'ALL','excludeDates':[]}},computation_ids=['I']))
+        policy=access.ProcessingAccessPolicy()
+        os.environ['PA_PRIVATE_RESULT_TARGETS']='[]'
+        policy.bind('KmIndicatorSum',request);policy.bind_processor(object.__new__(KmIndicatorSum),request)
+        code=request.properties['access']['processor_code']
+        os.environ['PA_PRIVATE_RESULT_TARGETS']=json.dumps([dict(indicatorId='T',spatialUnitId='S',processorId=code['resourceId'],sha256=code['sha256'])])
+        policy.bind('KmIndicatorSum',request);policy.bind_processor(object.__new__(KmIndicatorSum),request)
+        return request
 
     def test_full_wire_preserves_values_nodata_types_rights_and_provenance(self):
         self.read();self.body['indicatorValues'][0].update(valueType='NUMERIC')
