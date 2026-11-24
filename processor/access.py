@@ -317,8 +317,11 @@ class ProcessingAccessPolicy:
 
     def bind_processor(self, processor, execution_request):
         import inspect
+        self.bind_processor_source(Path(inspect.getfile(processor.__class__)), execution_request)
+
+    def bind_processor_source(self, source, execution_request):
         root = Path(__file__).resolve().parent
-        selected = Path(inspect.getfile(processor.__class__)).resolve()
+        selected = source.resolve()
         if not selected.is_relative_to(root):
             raise PermissionError('Processor is outside the installed PA source')
         # Bind all installed processor/helper Python sources. The operator allows

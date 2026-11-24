@@ -47,7 +47,7 @@ def check_endpoint_authentication_required(endpoint, view_args):
 
 
 class KomMonitorIntrospectTokenValidator(IntrospectTokenValidator):
-    def introspect_token(self, token_string):
+    def introspect_token(self, token_string, *, allow_redirects=None):
         g.verified_identity = False
         g.identity_expires = None
         g.user_id = None
@@ -57,8 +57,11 @@ class KomMonitorIntrospectTokenValidator(IntrospectTokenValidator):
             if token_string.startswith('Bearer')\
             else {'token': token_string, 'token_type_hint': 'access_token'}
         auth = (KC_CLIENT_ID, KC_CLIENT_SECRET)
-        resp = requests.post(url, data=data, auth=auth, timeout=20)
+        options = {} if allow_redirects is None else {'allow_redirects': allow_redirects}
+        resp = requests.post(url, data=data, auth=auth, timeout=20, **options)
         resp.raise_for_status()
+        if allow_redirects is False and resp.status_code != 200:
+            raise InvalidTokenError()
         token = resp.json()
         # Store username and roles in context
         if token.get('active') is True:

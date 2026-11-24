@@ -13,6 +13,7 @@ import re
 import stat
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit, parse_qs, quote
 
@@ -249,11 +250,67 @@ def capture(path, document, headers):
     return {'kind':'values','source':dict(resourceType=resource,resourceId=identifier,sourceJoinId=join,spatialUnitId=spatial,readMode='DATED' if date else 'UNDATED',date=date,selector={'type':selector,'parameters':params},usedRecords=used,privateResultGeneration=generation,privateResultRevision=revision)}
 
 
+@dataclass(frozen=True)
+class RecoveryTarget:
+    """The target received directly from the operator's internal DM Prepare."""
+    ticket_id: str
+    indicator_id: str
+    spatial_unit_id: str
+    spatial_unit_name: str
+    generation: int
+    pending_revision: str
+    target_times: tuple[str, ...]
+    actor_subject: str
+    owner_id: str
+    permissions: tuple[str, ...]
+
+    @classmethod
+    def parse(cls, value):
+        text_fields = ('indicatorId', 'spatialUnitId', 'spatialUnitName', 'actorSubject', 'ownerId')
+        fields = {*text_fields, 'ticketId', 'pendingRevision', 'generation', 'targetTimes', 'permissions'}
+
+        def text(item):
+            return isinstance(item, str) and bool(item.strip()) and len(item) <= 255
+
+        try:
+            if not isinstance(value, dict) or set(value) != fields:
+                raise ValueError()
+            if not all(text(value[key]) for key in text_fields):
+                raise ValueError()
+            for key in ('ticketId', 'pendingRevision'):
+                if not text(value[key]) or str(uuid.UUID(value[key])) != value[key]:
+                    raise ValueError()
+            generation = value['generation']
+            times = value['targetTimes']
+            permissions = value['permissions']
+            if (type(generation) is not int or not 1 <= generation <= 2**53 - 1
+                    or not isinstance(times, list) or not 0 < len(times) <= 256
+                    or len(set(times)) != len(times) or any(dt.date.fromisoformat(time).isoformat() != time
+                                                          for time in times)
+                    or not isinstance(permissions, list) or not all(text(item) for item in permissions)):
+                raise ValueError()
+        except (TypeError, ValueError):
+            raise PermissionError('Invalid private recovery target') from None
+        return cls(value['ticketId'], value['indicatorId'], value['spatialUnitId'], value['spatialUnitName'],
+                   generation, value['pendingRevision'], tuple(sorted(times)), value['actorSubject'],
+                   value['ownerId'], tuple(permissions))
+
+    def require_current(self, actor, indicator, spatial, join, unit):
+        if (actor != self.actor_subject or indicator != self.indicator_id or spatial != self.spatial_unit_id
+                or join is None or join.get('privateResultState') not in ('BLOCKED', 'FAILED')
+                or type(join.get('privateResultGeneration')) is not int
+                or join['privateResultGeneration'] != self.generation or join.get('isPublic') is not False
+                or join.get('ownerId') != self.owner_id or join.get('permissions') != list(self.permissions)
+                or join.get('spatialUnitName') != self.spatial_unit_name
+                or unit.get('spatialUnitLevel') != self.spatial_unit_name):
+            raise PermissionError('Closed target no longer matches the prepared recovery')
+
+
 class PrivatePersister:
     def __init__(self,binding,client,job):
         self.binding=binding;self.client=client;self.job=job;self.generations={}
 
-    def prepare_handoff(self,indicator,results,spatial,target_times):
+    def prepare_handoff(self,indicator,results,spatial,target_times,*,recovery=None):
         """One complete typed PUT, retaining the normal target/source policy.
 
         target_times is an exact completeness constraint, never authority to
@@ -273,13 +330,13 @@ class PrivatePersister:
                 raise ValueError()
         except (TypeError,ValueError,KeyError,AttributeError):
             raise PermissionError('Complete single-target calculation required') from None
-        prepared=self.prepare(indicator,results[0])
+        prepared=self.prepare(indicator,results[0],recovery=recovery)
         if prepared is None:
             raise PermissionError('Private target preparation required')
         body,producer=prepared
         return IndicatorPutWire.from_wire(body),producer
 
-    def prepare(self,indicator,res):
+    def prepare(self,indicator,res,*,recovery=None):
         # res contains an internal level hint; it is never part of the PUT wire.
         spatial=res.get('spatial_unit_id')
         targets=self.binding.get('private_targets',[])
@@ -306,7 +363,11 @@ class PrivatePersister:
         if len(joins)>1:
             raise PermissionError('Ambiguous private target')
         join=joins[0] if joins else None
-        if join and (join.get('privateResultState')!='ACTIVE' or type(join.get('privateResultGeneration')) is not int or join['privateResultGeneration']<1):
+        if recovery is not None:
+            if not isinstance(recovery, RecoveryTarget):
+                raise PermissionError('Operator recovery context required')
+            recovery.require_current(self.binding['owner'],indicator,spatial,join,unit)
+        elif join and (join.get('privateResultState')!='ACTIVE' or type(join.get('privateResultGeneration')) is not int or join['privateResultGeneration']<1):
             raise PermissionError('Existing legacy or closed target cannot be repurposed')
         policy=join or meta
         if policy.get('isPublic') is not False or not policy.get('ownerId') or not isinstance(policy.get('permissions'),list) or unit.get('spatialUnitLevel')!=res.get('applicableSpatialUnit'):
@@ -348,8 +409,15 @@ class PrivatePersister:
                 if meta is None or 'spatialUnitId' not in meta:
                     raise PermissionError('Actual georesource level binding unavailable')
                 source['spatialUnitId']=meta['spatialUnitId']
-        generation=self.generations.get(spatial,join['privateResultGeneration'] if join else 0)
-        extension=dict(version=1,policy='PRIVATE_SOURCE_BOUND',executionId=self.job,executionType='PERSONAL',actorSubject=self.binding['owner'],producerId='kommonitor-private-result-pa',targetSpatialUnitId=spatial,expectedGeneration=generation,writeId=str(uuid.uuid4()),outputDigest=output_digest(indicator,spatial,body),codeBindings=[copy.deepcopy(code)],targetTimes=[{'timestamp':t,'sources':copy.deepcopy(sources)} for t in times])
+        if recovery is None:
+            generation=self.generations.get(spatial,join['privateResultGeneration'] if join else 0)
+            write_id=str(uuid.uuid4())
+        else:
+            if tuple(times) != recovery.target_times or self.job != recovery.ticket_id:
+                raise PermissionError('Recovery output does not cover the prepared ticket')
+            generation=recovery.generation
+            write_id=recovery.ticket_id
+        extension=dict(version=1,policy='PRIVATE_SOURCE_BOUND',executionId=self.job,executionType='PERSONAL',actorSubject=self.binding['owner'],producerId='kommonitor-private-result-pa',targetSpatialUnitId=spatial,expectedGeneration=generation,writeId=write_id,outputDigest=output_digest(indicator,spatial,body),codeBindings=[copy.deepcopy(code)],targetTimes=[{'timestamp':t,'sources':copy.deepcopy(sources)} for t in times])
         if len(sources)*len(times)>256 or sum(len(s['usedRecords']) for s in sources)*len(times)>100000 or len(rfc8785.dumps(extension))>8388608:raise PermissionError('Private result limits exceeded')
         body['privateResult']=extension
         return body,producer_authorization()

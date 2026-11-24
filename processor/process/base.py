@@ -531,16 +531,11 @@ class KommonitorProcess(BasePrefectProcessor):
         super().__init__(processor_def)
 
     @staticmethod
-    def prepare_process_handoff(run, job_id, execution_request, *, spatial_unit_id, target_times):
-        """Internal, in-memory preparation using ordinary personal authorization.
+    def prepare_process_handoff(run, job_id, execution_request, *, spatial_unit_id, target_times, recovery=None):
+        """Prepare in memory, with a ticket only from the internal operator entry point.
 
-        This is not a recovery authorization entry. BLOCKED/FAILED targets still
-        fail in PrivatePersister. A future operator continuation must supply a
-        real maintenance capability bound to its ticket, database/service,
-        target, generation and complete times before closed targets can be used.
-        Request properties/flags never provide that capability. The caller owns
-        the ephemeral typed body and separate Producer and must not log/store it.
-        No Prefect task/result, artifact, HTTP write or confirmation is created.
+        Ordinary calls keep the target policy for ACTIVE joins. Request fields
+        are never a recovery context. Neither mode dispatches work or writes a result.
         """
         import inspect
         from pathlib import Path
@@ -578,7 +573,7 @@ class KommonitorProcess(BasePrefectProcessor):
                 raise PermissionError('Complete successful calculation required')
             ProcessingAccessPolicy().revalidate({'reads': client.reads}, binding)
             return PrivatePersister(binding, client, job_id).prepare_handoff(
-                inputs['target_indicator_id'], result.values, spatial_unit_id, target_times)
+                inputs['target_indicator_id'], result.values, spatial_unit_id, target_times, recovery=recovery)
 
     @staticmethod
     def execute_process_flow(

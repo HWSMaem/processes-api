@@ -1,5 +1,7 @@
 """Real generated HTTP client, access boundary and flow; only external transports adapted."""
 import copy,json,logging,math,os,socket,tempfile,time,unittest,uuid
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch,Mock
@@ -272,6 +274,107 @@ class PrivateResultTests(unittest.TestCase):
         for results,spatial in (([], 'S'),([self.body,self.body],'S'),([self.body],'other')):
             with self.assertRaises(PermissionError):self.persister.prepare_handoff('T',results,spatial,['2021-01-01','2022-01-01'])
         self.assertFalse(self.effects)
+
+    def test_operator_recovery_materializes_the_closed_join_at_the_ticket_generation(self):
+        invocation, claims = self.recovery_invocation()
+        target = invocation['target']
+        for state in ('BLOCKED', 'FAILED'):
+            with self.subTest(state=state):
+                self.target['applicableSpatialUnits'][0]['privateResultState'] = state
+                prepared = self.prepare_recovery(invocation, claims)
+                body = prepared['body']
+                manifest = body['privateResult']
+                self.assertEqual(prepared['producerAuthorization'], 'Bearer synthetic-producer')
+                self.assertEqual(manifest['actorSubject'], 'actor')
+                self.assertEqual(manifest['expectedGeneration'], target['generation'])
+                self.assertEqual(manifest['writeId'], target['ticketId'])
+                self.assertEqual([value['timestamp'] for value in manifest['targetTimes']], target['targetTimes'])
+                self.assertEqual(manifest['outputDigest'], private.output_digest('T', 'S', body))
+                self.assertEqual([value['indicatorValue'] for value in sorted(
+                    body['indicatorValues'][0]['valueMapping'], key=lambda value: value['timestamp'])], [2, 3])
+        self.assertFalse(self.effects)
+        self.assertFalse(access.job_directory(target['ticketId']).exists())
+
+    def test_operator_recovery_checks_fresh_actor_target_time_policy_and_code(self):
+        from authlib.oauth2.rfc6750 import InvalidTokenError
+
+        invocation, claims = self.recovery_invocation()
+        for change in (dict(sub='other'), dict(active=False), dict(exp=time.time()-1),
+                       dict(username='service-account-fixture'), dict(grant_type='client_credentials')):
+            with self.subTest(change=change), self.assertRaises((PermissionError, InvalidTokenError)):
+                self.prepare_recovery(invocation, dict(claims, **change))
+        with self.assertRaises(InvalidTokenError):
+            self.prepare_recovery(invocation, claims, status=307)
+        for key, value in (('generation', 8), ('ownerId', 'other'), ('spatialUnitName', 'Other'),
+                           ('permissions', []), ('pendingRevision', 'forged')):
+            altered = dict(invocation, target=dict(invocation['target'], **{key: value}))
+            with self.subTest(key=key), self.assertRaises(PermissionError):
+                self.prepare_recovery(altered, claims)
+        inputs = copy.deepcopy(invocation['input'])
+        inputs['inputs']['target_time']['value']['includeDates'] = ['2021-01-01']
+        with self.assertRaises(PermissionError):
+            self.prepare_recovery(dict(invocation, input=inputs), claims)
+        targets = json.loads(os.environ['PA_PRIVATE_RESULT_TARGETS'])
+        targets[0]['sha256'] = 'b' * 64
+        with patch.dict(os.environ, {'PA_PRIVATE_RESULT_TARGETS': json.dumps(targets)}), \
+                patch('processor.private_result_recovery.import_module') as importer:
+            with self.assertRaises(PermissionError):
+                self.prepare_recovery(invocation, claims)
+            importer.assert_not_called()
+        self.assertFalse(self.effects)
+
+    def test_operator_recovery_process_stdout_is_bounded_and_sanitized(self):
+        for data in (b'not-json synthetic-secret', b'{"target":{},"target":{}}',
+                     b' ' * (1024 * 1024 + 1)):
+            result = subprocess.run([sys.executable, '-B', '-m', 'processor.private_result_recovery'],
+                                    input=data, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {'status': 'recovery_failed'})
+            self.assertEqual(result.stderr, b'')
+
+        child = """
+import os
+from processor import private_result_recovery as recovery
+def compute(_invocation):
+    print('ordinary processor diagnostic')
+    os.write(1, b'native output')
+    os.write(2, b'native error')
+    return {'body': {}, 'producerAuthorization': 'Bearer synthetic-producer'}
+recovery.prepare = compute
+raise SystemExit(recovery.main())
+"""
+        result = subprocess.run([sys.executable, '-B', '-c', child], input=b'{}',
+                                capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {'body': {}, 'producerAuthorization': 'Bearer synthetic-producer'})
+        self.assertEqual(result.stderr, b'')
+
+    def prepare_recovery(self, invocation, claims, status=200):
+        from processor import auth, private_result_recovery
+
+        response = Mock(status_code=status)
+        response.json.return_value = claims
+        response.content = b'synthetic-introspection'
+        with patch.object(auth.requests, 'post', return_value=response) as introspect:
+            result = private_result_recovery.prepare(invocation)
+            self.assertFalse(introspect.call_args.kwargs['allow_redirects'])
+            return result
+
+    def recovery_invocation(self):
+        self.calculation_request()
+        self.target['applicableSpatialUnits'] = [dict(spatialUnitId='S', spatialUnitName='Level',
+            permissions=['viewer'], isPublic=False, ownerId='owner', privateResultState='BLOCKED',
+            privateResultGeneration=7)]
+        target_times = ['2021-01-01', '2022-01-01']
+        target = dict(ticketId=str(uuid.UUID(int=11)), pendingRevision=str(uuid.UUID(int=12)), indicatorId='T',
+                      spatialUnitId='S', spatialUnitName='Level', generation=7, targetTimes=target_times,
+                      actorSubject='actor', ownerId='owner', permissions=['viewer'])
+        inputs = dict(target_indicator_id='T', target_spatial_units=['S'], computation_ids=['I'],
+                      target_time={'value': {'mode': 'DATES', 'includeDates': target_times, 'excludeDates': []}})
+        claims = {'active': True, 'sub': 'actor', 'username': 'fixture-person', 'exp': time.time() + 60,
+                  'realm_access': {'roles': ['kommonitor-creator']}}
+        return dict(target=target, input={'processId': 'KmIndicatorSum', 'inputs': inputs},
+                    actorAuthorization='Bearer synthetic-actor'), claims
 
     def calculation_request(self):
         request=ExecuteRequest(inputs=dict(target_indicator_id='T',target_spatial_units=['S'],target_time={'value':{'mode':'ALL','excludeDates':[]}},computation_ids=['I']))

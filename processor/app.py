@@ -1,6 +1,4 @@
-import ast
 import asyncio
-import glob
 import os
 import secrets
 import httpx
@@ -23,6 +21,7 @@ from flask_cors import CORS
 from auth import *
 from process.custom import km_processes
 from process import utils
+from process_registry import processor_sources
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -196,19 +195,11 @@ def parse_processes(package: str) -> None:
     Dynamically parses processes and adds them to the global processing list
     """
     processes = flask_app.api_.manager.processes
-    for process in glob.glob(f"process/{package}/*.py"):
-        logger.debug(process)
-        with open(process) as fh:
-            root = ast.parse(fh.read())
-            for node in ast.iter_child_nodes(root):
-                if isinstance(node, ast.ClassDef):
-                    process_path = os.path.normpath(fh.name)
-                    processes[node.name] = {
-                        "type": "process",
-                        "processor": {
-                            "name": f"process.{package}.{process_path.split(os.path.sep)[-1][:-3]}.{node.name}"
-                        }
-                    }
+    for source, name in processor_sources('process', package):
+        processes[name] = {
+            "type": "process",
+            "processor": {"name": f"process.{package}.{source.stem}.{name}"},
+        }
     flask_app.api_.manager.processes = processes
     api_.config['resources'] = processes
 

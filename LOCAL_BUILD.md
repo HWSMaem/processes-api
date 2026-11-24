@@ -16,6 +16,12 @@ Die bestehende ALLOWED_ROLES-Zulassung bleibt erhalten. Anonym bleiben genau Sin
 
 Prefect-API, interne Zustandsablage und Ergebnisverzeichnisse sind vertrauenswürdige serverseitige Infrastruktur. Sie dürfen nicht als Fachnutzerzugang oder zusätzlicher Static-Mount angeboten werden. API und Worker benötigen identische Quellbytes und konsistente Dateipfade. Der bestehende Poolname ist kommonitor-work-pool. Der Operator prüft seine tatsächliche Konfiguration. Dieser Patch startet keinen Pool und keinen Scheduler.
 
+## Interner Wiederanlauf privater Ergebnisse
+
+Im gebundenen PA-Image verwendet der zentrale Operator `python -m processor.private_result_recovery` im Docker-Standardarbeitsverzeichnis `/app`. Der Aufruf erhält ein UTF-8-JSON-Objekt über eine private stdin-Pipe. Es enthält `target` aus dem internen DM-Prepare, `actorAuthorization` mit dem aktuellen persönlichen Bearer und `input` mit `processId` sowie dem vorhandenen `inputs`-Objekt des PA-Prozesses. Die Eingabe benennt genau den Zielindikator, eine Zielraumebene und alle vorbereiteten Datumswerte in `target_time` mit `mode` gleich `DATES`.
+
+Die vorhandene Zielbindung `PA_PRIVATE_RESULT_TARGETS` muss aus den exakten installierten Prozessorbytes des Builds stammen. Der neue Adapter gehört wie die übrigen PA-Quellen zum gebundenen Digest. Der Operator nutzt die aktiv gehaltene Writer-Sperre und ausschließlich den authentisierten schreibgesperrten DM-Lesemodus. Die Ausgabepipe liefert `body` und den getrennten `producerAuthorization` für DM-Finalize. Beide verbleiben im privaten Prozessspeicher des Operators. DM prüft das dauerhafte Ticket, die Werte und die tatsächlich autorisierten Quellen bei Finalize erneut.
+
 ## Ergebnisvertrag
 
 Neue Jobs binden Besitzer, Modus, normalisierte Eingangsherkunft und Prozessorbytes vor der Queuefreigabe. Laufzeitabrufe ergänzen die tatsächlich verwendeten Feature- und Recordkennungen sowie Wertezeiten. DM bleibt die Rechteinstanz. Historische Zahlenänderungen und zusätzliche Leserechte lösen allein keine Sicherheitssperre aus. Entzogene notwendige Beiträge, andere Recordfassungen, fehlende Herkunft und nicht prüfbare Quellen bleiben geschlossen.
