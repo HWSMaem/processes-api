@@ -118,13 +118,19 @@ class ExportFilesTests(unittest.TestCase):
                             g.bearer = 'test-only'
                             g.identity_claims = {'realm_roles': ['kommonitor-creator'], 'resource_roles': {}, 'groups': []}
                         stack.enter_context(patch.object(socket.socket, 'connect', side_effect=AssertionError('external test network prohibited')))
+                        origin = {'revision': '11111111-1111-4111-8111-111111111111'}
                         def response(method, url, **kwargs):
                             if private:
                                 self.assertEqual(kwargs['headers'].get('Authorization'), 'Bearer test-only')
                             else:
                                 self.assertNotIn('Authorization', kwargs['headers'])
+                            headers = {'Content-Type': 'application/json'}
+                            if private and '/indicators/i/s' in url:
+                                headers.update({'X-KomMonitor-Indicator-Join-Id': 'join-one',
+                                    'X-KomMonitor-Private-Result-Generation': '1',
+                                    'X-KomMonitor-Private-Result-Revision': origin['revision']})
                             return RESTResponse(HTTPResponse(body=json.dumps(features(ids)).encode(), status=200,
-                                                headers={'Content-Type': 'application/json'}))
+                                                headers=headers))
                         stack.enter_context(patch('openapi_client.rest.RESTClientObject.request', side_effect=response))
                         stack.enter_context(patch.object(dm.IndicatorsApi, 'get_indicator_by_id', return_value=metadata))
                         stack.enter_context(patch.object(dm.IndicatorsPublicApi, 'get_public_indicator_by_id', return_value=metadata))
@@ -171,6 +177,23 @@ class ExportFilesTests(unittest.TestCase):
                         manifest = json.loads((access.job_directory(job) / '.access.json').read_text())
                         self.assertNotIn('test-only', json.dumps(manifest))
                         policy.revalidate(manifest, request.properties['access'])
+                        if private:
+                            origin['revision'] = '22222222-2222-4222-8222-222222222222'
+                            with self.assertRaises(PermissionError):
+                                policy.revalidate(manifest, request.properties['access'])
+                            origin['revision'] = '11111111-1111-4111-8111-111111111111'
+                        if private and ids == ['X']:
+                            def replace_after_export(**kwargs):
+                                result = cls.run.fn(**kwargs)
+                                origin['revision'] = '22222222-2222-4222-8222-222222222222'
+                                return result
+                            # The real flow must refuse to publish ZIP/result bytes
+                            # when its captured source is replaced before completion.
+                            with self.assertRaises(RuntimeError):
+                                base_export.ExportProcess.execute_process_flow(replace_after_export, job, request)
+                            self.assertFalse((access.job_directory(job) / '.access.json').exists())
+                            self.assertFalse(archive.exists())
+                            origin['revision'] = '11111111-1111-4111-8111-111111111111'
                         # A failed run cannot turn into a successful ZIP result.
                         def failure(**kwargs):
                             return {'status': 'failed', 'error': 'controlled failure'}

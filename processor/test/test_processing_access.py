@@ -58,6 +58,7 @@ class PolicyIntegrationTests(unittest.TestCase):
         self.value = 10
         self.date = '2000-01-01'
         self.status = 200
+        self.source_headers = {}
         self.effects = []
         self.http = patch('openapi_client.rest.RESTClientObject.request', side_effect=self.response)
         self.http.start()
@@ -81,7 +82,7 @@ class PolicyIntegrationTests(unittest.TestCase):
 
     def response(self, method, url, **kwargs):
         return RESTResponse(HTTPResponse(body=json.dumps(source_data(self.ids, self.value, self.date)).encode(),
-                            status=self.status, headers={'Content-Type': 'application/json'}))
+                            status=self.status, headers={'Content-Type': 'application/json', **self.source_headers}))
 
     def create_result(self, job):
         client = access.make_client(self.binding)
@@ -168,6 +169,101 @@ class PolicyIntegrationTests(unittest.TestCase):
         self.date = '2022-01-01'
         with self.assertRaises(JobNotFoundError):
             self.manager.get_job('one')
+
+    def private_source(self):
+        self.source_headers = {
+            'X-KomMonitor-Indicator-Join-Id': 'join-one',
+            'X-KomMonitor-Private-Result-Generation': '1',
+            'X-KomMonitor-Private-Result-Revision': '11111111-1111-4111-8111-111111111111'}
+        self.create_result('one')
+
+    def assert_old_artifact_denied(self):
+        for operation in (lambda: self.manager.get_job('one'),
+                          lambda: self.manager.get_job_result('one'),
+                          lambda: self.manager.get_authorized_file('one', 'export_data.zip'),
+                          lambda: self.manager.get_job_result_resource('one', 'result-pygeoapi_job_one.json')):
+            with self.subTest(operation=operation), self.assertRaises((JobNotFoundError, JobResultNotFoundError)):
+                operation()
+        self.assertEqual(self.manager.get_jobs()['numberMatched'], 0)
+
+    def test_private_revision_replacement_denies_old_artifacts_and_new_run_works(self):
+        self.private_source()
+        self.source_headers['X-KomMonitor-Private-Result-Revision'] = '22222222-2222-4222-8222-222222222222'
+        # Same IDs, record versions and dates deliberately distinguish revisions
+        # from the existing contribution-subset check.
+        self.assert_old_artifact_denied()
+        self.create_result('two')
+        self.assertEqual(self.manager.get_job('two')['status'], 'successful')
+
+    def test_private_generation_replacement_denies_old_artifacts(self):
+        self.private_source()
+        self.source_headers['X-KomMonitor-Private-Result-Generation'] = '2'
+        self.assert_old_artifact_denied()
+
+    def test_private_join_replacement_denies_old_artifacts(self):
+        self.private_source()
+        self.source_headers['X-KomMonitor-Indicator-Join-Id'] = 'join-two'
+        self.assert_old_artifact_denied()
+
+    def test_stable_private_binding_keeps_changed_values_nodata_and_extra_rights(self):
+        self.private_source()
+        for value in (99, None):
+            with self.subTest(value=value):
+                self.value = value
+                self.ids = ['X', 'Y', 'Z']
+                self.assertEqual(self.manager.get_job_result('one')[1]['status'], 'successful')
+                self.assertEqual(self.manager.get_jobs()['numberMatched'], 1)
+
+    def test_missing_original_private_origin_is_not_reconstructed_from_current_read(self):
+        self.private_source()
+        path = access.job_directory('one') / '.access.json'
+        original = json.loads(path.read_text())
+        for field in ('r7', 'sourceJoinId', 'privateResultGeneration', 'privateResultRevision'):
+            with self.subTest(field=field):
+                manifest = json.loads(json.dumps(original))
+                if field == 'r7':
+                    manifest['reads'][0].pop('r7')
+                else:
+                    manifest['reads'][0]['r7']['source'].pop(field)
+                path.write_text(json.dumps(manifest))
+                self.assert_old_artifact_denied()
+
+    def test_partial_private_origin_cannot_be_captured_as_unmarked(self):
+        headers = {
+            'X-KomMonitor-Indicator-Join-Id': 'join-one',
+            'X-KomMonitor-Private-Result-Generation': '1',
+            'X-KomMonitor-Private-Result-Revision': '11111111-1111-4111-8111-111111111111'}
+        for missing in headers:
+            with self.subTest(missing=missing):
+                self.source_headers = {key: value for key, value in headers.items() if key != missing}
+                client = access.make_client(self.binding)
+                with self.assertRaises(PermissionError):
+                    client.call_api('GET', client.configuration.host.rstrip('/') + '/indicators/i/s')
+
+    def test_lost_current_private_headers_deny_old_artifacts(self):
+        self.private_source()
+        self.source_headers = {}
+        self.assert_old_artifact_denied()
+
+    def test_private_headers_do_not_backfill_old_unmarked_source(self):
+        self.source_headers = {
+            'X-KomMonitor-Indicator-Join-Id': 'join-one',
+            'X-KomMonitor-Private-Result-Generation': '1',
+            'X-KomMonitor-Private-Result-Revision': '11111111-1111-4111-8111-111111111111'}
+        self.assert_old_artifact_denied()
+
+    def test_private_preflight_keeps_new_job_and_schedule_visible_without_artifact_backfill(self):
+        self.private_source()
+        self.binding['planned_reads'] = [{'path': '/indicators/i/s', 'digest': 'preflight', 'contributions': []}]
+        self.create_result('one')
+        self.assertEqual(self.manager.get_job('one')['status'], 'successful')
+        self.assertEqual(self.manager.get_schedules()['numberMatched'], 1)
+        # A schedule is a future request, not an old completed artifact.
+        self.source_headers['X-KomMonitor-Private-Result-Revision'] = '22222222-2222-4222-8222-222222222222'
+        self.assert_old_artifact_denied()
+        self.assertEqual(self.manager.trigger_flow_from_schedule('schedule'), 'triggered')
+        self.create_result('two')
+        self.assertEqual(self.manager.get_job('two')['status'], 'successful')
 
     def test_dm_failure_and_missing_old_manifest_stay_closed(self):
         self.status = 503

@@ -31,6 +31,13 @@ PREFIX = 'pygeoapi_job_'
 SAFE_ID = re.compile(r'^[A-Za-z0-9_-]{1,120}$')
 SECRET_KEYS = {'token', 'access_token', 'refresh_token', 'authorization', 'bearer',
                'password', 'client_secret', 'credentials', 'api_key', 'apikey', 'secret'}
+PRIVATE_SOURCE_HEADERS = {'x-kommonitor-private-result-generation',
+                          'x-kommonitor-private-result-revision'}
+SOURCE_BINDING_FIELDS = ('sourceJoinId', 'privateResultGeneration', 'privateResultRevision')
+
+
+def has_private_source_headers(headers):
+    return any(str(key).lower() in PRIVATE_SOURCE_HEADERS for key in headers)
 
 
 def digest(value):
@@ -256,6 +263,8 @@ class ProvenanceClient(ApiClient):
             try:
                 observation['r7'] = private_results.capture(observation['path'], data, response.getheaders())
             except Exception:
+                if has_private_source_headers(response.getheaders()):
+                    raise PermissionError('Incomplete private source provenance') from None
                 # Existing exports keep their original boundary. A private persister
                 # rejects any unrecognized dynamic read instead of inventing provenance.
                 self.capture_invalid = True
@@ -368,7 +377,9 @@ class ProcessingAccessPolicy:
             if binding['mode'] == 'private':
                 if not has_request_context() or not g.get('verified_identity') or g.get('user_id') != binding['owner']:
                     raise error()
-            self.revalidate({'reads': binding.get('planned_reads', [])}, binding)
+            # Planned sources establish present visibility for a future run;
+            # only an actual read manifest binds a historical artifact revision.
+            self.revalidate({'reads': binding.get('planned_reads', [])}, binding, artifact=False)
             if schedule:
                 # Renew and check current source visibility before any manual trigger.
                 self.check_planned_sources(request, binding)
@@ -395,7 +406,7 @@ class ProcessingAccessPolicy:
         if binding['mode'] == 'private':
             private_token(binding)
 
-    def revalidate(self, manifest, binding):
+    def revalidate(self, manifest, binding, *, artifact=True):
         client = make_client(binding)
         for source in manifest['reads']:
             path = source['path']
@@ -403,11 +414,22 @@ class ProcessingAccessPolicy:
                 raise PermissionError('Invalid provenance provider')
             headers = {'Authorization': 'Bearer ' + client.configuration.access_token} if binding['mode'] == 'private' else {}
             response = client.call_api('GET', client.configuration.host.rstrip('/') + path, header_params=headers)
-            current = readable_contributions(json.loads(response.data))
+            document = json.loads(response.data)
+            current = readable_contributions(document)
+            if not artifact:
+                continue
             original = source.get('r7', {}).get('source')
-            if original and original.get('sourceJoinId'):
-                actual = private_results.capture(path, json.loads(response.data), response.getheaders())['source']
-                if actual['sourceJoinId'] != original['sourceJoinId'] or (original.get('privateResultRevision') and not actual.get('privateResultRevision')):
+            headers = response.getheaders()
+            original_private = original and any(original.get(field) is not None for field in SOURCE_BINDING_FIELDS[1:])
+            if original_private or has_private_source_headers(headers) or (original and original.get('sourceJoinId')):
+                # A current readable revision cannot stand in for the revision
+                # actually consumed by an archived artifact. Numeric values and
+                # additional contributions deliberately remain outside this binding.
+                actual = private_results.capture(path, document, headers)['source']
+                if original_private or has_private_source_headers(headers):
+                    if not original or any(not original.get(field) for field in SOURCE_BINDING_FIELDS):
+                        raise PermissionError('Missing original private source provenance')
+                if not original or any(actual.get(field) != original.get(field) for field in SOURCE_BINDING_FIELDS):
                     raise PermissionError('Used source join/revision is no longer readable')
             if not still_readable(source['contributions'], current):
                 raise PermissionError('A required source contribution is no longer readable')
