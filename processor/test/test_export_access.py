@@ -38,6 +38,25 @@ def features(ids):
 
 
 class ExportFilesTests(unittest.TestCase):
+    def test_revalidation_negotiates_metadata_and_feature_reads(self):
+        sources = {'/public/indicators/i': 'application/json',
+                   '/public/georesources/g/2026/1/1': 'application/octet-stream'}
+
+        def response(method, url, *, headers, **kwargs):
+            self.assertEqual(method, 'GET')
+            prefix = 'http://dm.test/management'
+            self.assertTrue(url.startswith(prefix))
+            required = sources[url.removeprefix(prefix)]
+            accepted = {media.strip() for media in headers.get('Accept', '').split(',')}
+            status = 200 if required in accepted else 500
+            return RESTResponse(HTTPResponse(body=b'{}', status=status,
+                                             headers={'Content-Type': required}))
+
+        with patch.dict(os.environ, {'KOMMONITOR_DATA_MANAGEMENT_URL': 'http://dm.test/management/'}), \
+             patch('openapi_client.rest.RESTClientObject.request', side_effect=response):
+            access.ProcessingAccessPolicy().revalidate(
+                {'reads': [{'path': path, 'contributions': []} for path in sources]}, {'mode': 'public'})
+
     def run_export(self, cls, inputs, ids):
         metadata = NS(indicator_name='Indicator', applicable_dates=['2020-01-01', '2021-01-01'],
                       applicable_spatial_units=[NS(spatial_unit_id='s', spatial_unit_name='Spatial')])

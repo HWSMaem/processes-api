@@ -415,7 +415,10 @@ class ProcessingAccessPolicy:
             path = source['path']
             if not path.startswith('/') or path.startswith('//') or urlsplit(path).scheme or '\\' in path or '..' in Path(urlsplit(path).path).parts:
                 raise PermissionError('Invalid provenance provider')
-            headers = {'Authorization': 'Bearer ' + client.configuration.access_token} if binding['mode'] == 'private' else {}
+            # DM metadata needs explicit JSON. Some feature reads negotiate as octet streams.
+            headers = {'Accept': 'application/json, application/octet-stream'}
+            if binding['mode'] == 'private':
+                headers['Authorization'] = 'Bearer ' + client.configuration.access_token
             response = client.call_api('GET', client.configuration.host.rstrip('/') + path, header_params=headers)
             document = json.loads(response.data)
             current = readable_contributions(document)
