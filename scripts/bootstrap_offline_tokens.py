@@ -81,7 +81,7 @@ async def main() -> int:
             token = mint_offline_token(user_id, admin_token=admin_token)
             if jwt_payload_typ(token) != "Offline":
                 raise MintError("minted token is not of type 'Offline' (run the Step 0 spike first)")
-            await store_offline_token(schedule_id, token)
+            store_offline_token(schedule_id, token)
             minted += 1
             print(f"  [ok]   {schedule_id}: stored offline token for user {user_id}.")
         except MintError as e:

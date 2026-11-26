@@ -79,7 +79,7 @@ def execute_from_flask_custom(api_function, request: Request, *args,
 
 
 
-async def schedule_process(api: API, request: APIRequest,
+def schedule_process(api: API, request: APIRequest,
                     process_id) -> Tuple[dict, int, str]:
     """
     Execute process
@@ -149,7 +149,7 @@ async def schedule_process(api: API, request: APIRequest,
         if status not in (JobStatus.failed,):
             if offline_token:
                 try:
-                    await store_offline_token(schedule_id, offline_token)
+                    store_offline_token(schedule_id, offline_token)
                     logger.info(f"Stored offline token for schedule {schedule_id}")
                 except Exception as err:
                     logger.error(f"Failed to store offline token for schedule {schedule_id}: {err}")
@@ -249,7 +249,7 @@ async def set_offline_token(api: API, request: APIRequest, schedule_id) -> Tuple
 
     # 4. Store the offline token for this schedule.
     try:
-        await store_offline_token(schedule_id, offline_token)
+        store_offline_token(schedule_id, offline_token)
     except Exception as err:
         logger.error(f"Failed to store offline token for schedule {schedule_id}: {err}")
         return api.get_exception(
