@@ -635,7 +635,7 @@ class KommonitorProcess(BasePrefectProcessor):
                         else:
                             resp = indicators_controller.update_indicator_as_body_with_http_info(
                                 indicator_id=indicator_id, indicator_data=IndicatorPutWire.from_wire({k:v for k,v in res.items() if k != 'spatial_unit_id'}))
-                        if resp.status_code == 200:
+                        if resp.status_code in (200, 201):
                             output["resultData"].append(res["indicatorValues"])
                         else:
                             job_summary.mark_failed_job(res["applicableSpatialUnit"])

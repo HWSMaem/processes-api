@@ -423,12 +423,11 @@ class PrivatePersister:
         return body,producer_authorization()
 
     def confirm(self,indicator,body,response):
-        # The current DM PUT returns 200/Location only. Confirm the committed
-        # generation through its existing authorized, stored join metadata.
+        # Confirm the committed generation through authorized, stored join metadata.
         # Origin headers belong to concrete value reads, not to this PUT.
         import openapi_client as dm
         ext=body['privateResult']
-        if response.status_code!=200:
+        if response.status_code not in (200, 201):
             raise PermissionError('Private result generation was not confirmed')
         with self.client.policy_read():
             meta=dm.IndicatorsApi(self.client).get_indicator_by_id(indicator).model_dump(mode='json',by_alias=True,exclude_none=True)

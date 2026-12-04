@@ -3807,8 +3807,16 @@ def export_gdf_to_fileformat(format: str, path: str, filename: str, gdf: gpd.Geo
     gdf = export_safe_columns(gdf)
     filename = export_filename(filename)
 
+    def available_path(extension):
+        filepath = os.path.join(path, filename + extension)
+        number = 2
+        while os.path.exists(filepath):
+            filepath = os.path.join(path, f"{filename}_{number}{extension}")
+            number += 1
+        return filepath
+
     if format == "GEOPACKAGE":
-        gdf.to_file(os.path.join(path, rf"{filename}.gpkg"), driver="GPKG", index=False)
+        gdf.to_file(available_path(".gpkg"), driver="GPKG", index=False)
     elif format == "SHAPE":
         # DBF permits ten-character field names. Bind the actual time columns
         # explicitly instead of relying on lossy, colliding GDAL truncation.
@@ -3821,11 +3829,12 @@ def export_gdf_to_fileformat(format: str, path: str, filename: str, gdf: gpd.Geo
                 import hashlib
                 short = column[:5] + hashlib.sha256(column.encode()).hexdigest()[:5]
             mapping[column] = short
-        directory = os.path.join(path, filename)
+        directory = available_path("")
         gdf.rename(columns=mapping).to_file(directory, driver="ESRI Shapefile", index=False)
-        with open(os.path.join(directory, filename + '.fields.json'), 'w', encoding='utf-8') as stream:
+        with open(os.path.join(directory, os.path.basename(directory) + '.fields.json'), 'w', encoding='utf-8') as stream:
             json.dump(mapping, stream, sort_keys=True)
     elif format == "GEOJSON":
+        filepath = available_path(".geojson")
         if gdf.empty:
             document = json.loads(gdf.to_json())
             # Empty RFC 7946 collections have no feature from which to infer
@@ -3833,14 +3842,14 @@ def export_gdf_to_fileformat(format: str, path: str, filename: str, gdf: gpd.Geo
             document['schema'] = {'type': 'object', 'properties': {
                 column: {'type': 'number' if pd.api.types.is_numeric_dtype(gdf[column]) else 'string'}
                 for column in gdf.columns if column != 'geometry'}}
-            with open(os.path.join(path, filename + '.geojson'), 'w', encoding='utf-8') as stream:
+            with open(filepath, 'w', encoding='utf-8') as stream:
                 json.dump(document, stream)
         else:
-            gdf.to_file(os.path.join(path, rf"{filename}.geojson"), driver="GeoJSON", index=False)
+            gdf.to_file(filepath, driver="GeoJSON", index=False)
     elif format == "EXCEL":
-        gdf.to_excel(os.path.join(path, rf"{filename}.xlsx"), index=False)
+        gdf.to_excel(available_path(".xlsx"), index=False)
     elif format == "CSV":
-        gdf.to_csv(os.path.join(path, rf"{filename}.csv"), index=False)
+        gdf.to_csv(available_path(".csv"), index=False)
     else:
         raise ValueError('Unsupported export format')
 

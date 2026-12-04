@@ -24,6 +24,8 @@ def features(empty=False):
     return {'type':'FeatureCollection','features':[] if empty else [{'type':'Feature','id':'source.7','properties':{'ID':'X','NAME':'X','validStartDate':'2020-01-01','validEndDate':None,'DATE_2021-01-01':2,'DATE_2022-01-01':3},'geometry':{'type':'Point','coordinates':[7,51]}}]}
 
 class PrivateResultTests(unittest.TestCase):
+    put_status = 200
+
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.stack=ExitStack();self.addCleanup(self.stack.close);self.addCleanup(self.tmp.cleanup)
         self.stack.enter_context(patch.dict(os.environ,{'PROCESS_RESULTS_DIR':self.tmp.name,'PROCESS_DM_CONTEXT_MODE':'request','PA_PRIVATE_RESULT_TARGETS':'[]','KOMMONITOR_DATA_MANAGEMENT_URL':'http://dm.test/management'}))
@@ -58,7 +60,7 @@ class PrivateResultTests(unittest.TestCase):
         elif path=='/spatial-units/S/allFeatures':value=self.rows
         else:raise AssertionError('Unplanned synthetic route '+path)
         if method=='GET':self.assertNotIn('X-Kommonitor-Producer-Authorization',kwargs.get('headers',{}))
-        return RESTResponse(HTTPResponse(body=json.dumps(value).encode(),status=200,headers=headers))
+        return RESTResponse(HTTPResponse(body=json.dumps(value).encode(),status=self.put_status if method == 'PUT' else 200,headers=headers))
     def read(self):
         dm.IndicatorsApi(self.client).get_indicator_by_id('I')
         dm.IndicatorsApi(self.client).get_indicator_by_spatial_unit_id_and_id_without_preload_content('I','S')
@@ -129,7 +131,22 @@ class PrivateResultTests(unittest.TestCase):
         self.read();body,_=self.persister.prepare('T',self.body)
         for state,generation,owner in [('ACTIVE',2,'owner'),('BLOCKED',1,'owner'),('ACTIVE',1,'other')]:
             self.target['applicableSpatialUnits']=[dict(spatialUnitId='S',spatialUnitName='Level',permissions=['viewer'],isPublic=False,ownerId=owner,privateResultState=state,privateResultGeneration=generation)]
-            with self.assertRaises(PermissionError):self.persister.confirm('T',body,NS(status_code=200,headers={}))
+            for status in (200, 201):
+                with self.subTest(status=status), self.assertRaises(PermissionError):
+                    self.persister.confirm('T',body,NS(status_code=status,headers={}))
+
+    def test_created_put_confirms_generation_and_returns_values(self):
+        self.put_status = 201
+        request = self.calculation_request()
+        job = 'created'
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(base, 'runtime', NS(flow_run=NS(name='pygeoapi_job_created', id=job))))
+            for name in ('setup_logging', 'format_inputs', 'data_management_client', 'store_output_as_file', 'close_logging'):
+                stack.enter_context(patch.object(base, name, getattr(base, name).fn))
+            base.KommonitorProcess.execute_process_flow(KmIndicatorSum.run.fn, job, request)
+        output = json.loads((access.job_directory(job) / 'result-pygeoapi_job_created.json').read_text())
+        self.assertEqual(len(self.effects), 1)
+        self.assertEqual(output['resultData'], [self.effects[0][0]['indicatorValues']])
 
     def test_real_standard_and_aggregation_processors_through_flow_and_http(self):
         self.rows['features'].append(copy.deepcopy(self.rows['features'][0]))

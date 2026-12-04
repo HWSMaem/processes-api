@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import shutil
 import socket
 import tempfile
 import time
@@ -260,6 +261,31 @@ class ExportFilesTests(unittest.TestCase):
                             self.assertAlmostEqual(frame.geometry.iloc[0].x, 7.21)
                             self.assertEqual(list(frame['DATE_' + date]), [value])
                             self.assertEqual([col for col in frame if col.startswith('DATE_')], ['DATE_' + date])
+
+    def test_colliding_georesource_names_keep_both_csvs_in_zip(self):
+        names = {'west': 'Bevölkerung 2024', 'east': 'Bevolkerung_2024'}
+        inputs = {'single_export': {'crs': 'EPSG:4326', 'indicators': [], 'georessources': [
+            {'georessource_id': key, 'target_time': {'mode': 'ALL'}, 'download_format': ['CSV']}
+            for key in names]}}
+        client = dm.ApiClient(dm.Configuration(access_token='test-only'))
+        with tempfile.TemporaryDirectory() as root, \
+             patch.object(dm.GeoresourcesApi, 'get_georesource_by_id',
+                          side_effect=lambda key: NS(dataset_name=names[key])), \
+             patch.object(dm.GeoresourcesApi, 'get_all_georesource_features_by_id_without_preload_content',
+                          side_effect=lambda key: NS(data=json.dumps(features([key])).encode())):
+            directory = Path(root) / 'export_data'
+            directory.mkdir()
+            SingleExport.run.fn(KommonitorProcessConfig('collision', inputs, '', ''),
+                                logging.getLogger('export-test'), client, str(directory))
+            with zipfile.ZipFile(shutil.make_archive(str(directory), 'zip', directory)) as archive:
+                self.assertEqual(len(archive.namelist()), 2)
+                self.assertIn('Bevolkerung_2024.csv', archive.namelist())
+                ids = []
+                for name in archive.namelist():
+                    self.assertTrue(name.endswith('.csv'))
+                    with archive.open(name) as stream:
+                        ids.extend(pd.read_csv(stream)['ID'])
+                self.assertCountEqual(ids, names.keys())
 
     def test_georesource_valid_lifespan_can_select_empty_regular_files(self):
         with tempfile.TemporaryDirectory() as directory, \
